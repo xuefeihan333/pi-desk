@@ -25,7 +25,7 @@
   /* Warm ink typography */
   --text: #26251E;
   --text-secondary: #5A5852;
-  --muted: #807D72;
+  --muted: #6B685E;
   --disabled: #A6A297;
 
   /* Restrained terracotta accent (WCAG AA compliant CTA) */
@@ -76,7 +76,7 @@
 
     --text: #ECE8E1;
     --text-secondary: #A9A49B;
-    --muted: #7C776E;
+    --muted: #938D82;
     --disabled: #55514A;
 
     --accent: #D87757;
@@ -123,7 +123,7 @@
 
   --text: #ECE8E1;
   --text-secondary: #A9A49B;
-  --muted: #7C776E;
+  --muted: #938D82;
   --disabled: #55514A;
 
   --accent: #D87757;
@@ -234,6 +234,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 .shell.sidebar-collapsed {
   grid-template-columns: 0px minmax(0, 1fr);
+}
+@media (max-width: 900px) {
+  .shell {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .shell.sidebar-collapsed {
+    grid-template-columns: 0px minmax(0, 1fr);
+  }
+  .thread {
+    padding: 0 16px;
+  }
 }
 
 aside {
@@ -400,11 +411,12 @@ aside.collapsed {
   background: var(--hover);
 }
 .scope-toggle button {
-  padding: 1.5px 6px;
+  padding: 1.5px 5px;
   border-radius: 4.5px;
   font-size: 10.5px;
   font-weight: 500;
   color: var(--muted);
+  white-space: nowrap;
 }
 .scope-toggle button.selected {
   background: var(--surface);
