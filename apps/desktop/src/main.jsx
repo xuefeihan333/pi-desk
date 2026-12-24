@@ -8,6 +8,10 @@ import {
   resolvePromptDisposition,
 } from './queue-policy.mjs';
 import {
+  isUserScrollUpWheel,
+  resolveScrollFollowState,
+} from './scroll-policy.mjs';
+import {
   formatExtensionContent,
   formatShortWorkspace,
   isSessionEffectivelyArchived,
@@ -136,7 +140,12 @@ function App() {
 
   const end = useRef();
   const threadRef = useRef();
+  const messagesContainerRef = useRef();
   const wasAtBottom = useRef(true);
+  const autoFollowRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
+  const bottomPinRafRef = useRef(0);
+  const switchingRef = useRef(false);
   const stream = useRef(null);
   const snapshotRef = useRef();
   const pending = useRef(false);
@@ -148,8 +157,7 @@ function App() {
   const selectionEpoch = useRef(0);
   const drafts = useRef(new Map());
   const draftRevisions = useRef(new Map());
-  const scrollPositions = useRef(new Map());
-  const pendingScrollRestore = useRef(null);
+  const pendingBottomPinKey = useRef('');
   const composerRef = useRef();
   const threadSearchRef = useRef();
   const sessionListEpoch = useRef(0);
@@ -447,14 +455,19 @@ function App() {
     const previous = latest.current.get(key) || { revision: -1, sequence: -1 };
     if (s.revision < previous.revision || (s.revision === previous.revision && s.sequence < previous.sequence)) return;
     latest.current.set(key, { revision: s.revision, sequence: s.sequence });
+    const prevKey = activeKeyRef.current;
     setActiveKey(key);
-    if (activeKeyRef.current !== key) {
+    if (prevKey !== key) {
       clearStream();
       setTools({});
       setNotices(s.notices || {});
       setWidgets(s.widgets || {});
       setUsage(parseUsage(s.notices?.['harbor:usage']));
       setDraft(drafts.current.get(key) || '');
+      pendingBottomPinKey.current = key;
+      autoFollowRef.current = true;
+      wasAtBottom.current = true;
+      setAtBottom(true);
     } else if (s.notices?.['harbor:usage']) {
       setUsage(parseUsage(s.notices['harbor:usage']));
     }
@@ -467,6 +480,7 @@ function App() {
     if (!s.messagesOmitted && Array.isArray(s.messages)) {
       setMessages(s.messages);
     }
+    switchingRef.current = false;
     setSwitching(false);
     setStatus(s.connection || 'connected');
     setBusy(Boolean(s.state?.isStreaming));
@@ -746,6 +760,16 @@ function App() {
         }
         return;
       }
+      if (e.key === 'End' && !paletteOpen && !renaming && !requests.length) {
+        const target = e.target;
+        const tag = target?.tagName?.toLowerCase?.() || '';
+        const isEditable = target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
+        if (!isEditable) {
+          e.preventDefault();
+          scrollToBottom();
+          return;
+        }
+      }
       if (e.key === 'Escape') {
         if (paletteOpen) {
           e.preventDefault();
@@ -1014,19 +1038,77 @@ function App() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!wasAtBottom.current || switching) return;
+  function cancelBottomPin() {
+    if (bottomPinRafRef.current) {
+      cancelAnimationFrame(bottomPinRafRef.current);
+      bottomPinRafRef.current = 0;
+    }
+  }
+
+  function pinToBottom({ frames = 2 } = {}) {
+    cancelBottomPin();
+    autoFollowRef.current = true;
+    wasAtBottom.current = true;
+    setAtBottom(true);
     const el = threadRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, partial, switching]);
+    if (!el) return;
+    programmaticScrollRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    let remaining = frames;
+    const tick = () => {
+      bottomPinRafRef.current = 0;
+      const node = threadRef.current;
+      if (!node || !autoFollowRef.current) {
+        programmaticScrollRef.current = false;
+        return;
+      }
+      programmaticScrollRef.current = true;
+      node.scrollTop = node.scrollHeight;
+      if (remaining > 1) {
+        remaining -= 1;
+        bottomPinRafRef.current = requestAnimationFrame(tick);
+      } else {
+        programmaticScrollRef.current = false;
+      }
+    };
+    if (frames > 0) bottomPinRafRef.current = requestAnimationFrame(tick);
+    else programmaticScrollRef.current = false;
+  }
+
+  useEffect(() => {
+    switchingRef.current = switching;
+  }, [switching]);
+
+  useEffect(() => {
+    const threadEl = threadRef.current;
+    const messagesEl = messagesContainerRef.current;
+    if (!threadEl || !messagesEl || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (switchingRef.current || !autoFollowRef.current) return;
+      programmaticScrollRef.current = true;
+      threadEl.scrollTop = threadEl.scrollHeight;
+      requestAnimationFrame(() => {
+        if (!bottomPinRafRef.current) programmaticScrollRef.current = false;
+      });
+    });
+    observer.observe(messagesEl);
+    observer.observe(threadEl);
+    return () => {
+      observer.disconnect();
+      cancelBottomPin();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!autoFollowRef.current || switching) return;
+    pinToBottom({ frames: 1 });
+  }, [messages, partial, tools, switching]);
 
   useLayoutEffect(() => {
-    const restore = pendingScrollRestore.current;
-    const el = threadRef.current;
-    if (!restore || !el || switching || restore.sessionKey !== activeKey) return;
-    pendingScrollRestore.current = null;
-    el.scrollTop = restore.atBottom || restore.scrollTop === undefined ? el.scrollHeight : restore.scrollTop;
-    updateScrollPosition();
+    const targetKey = pendingBottomPinKey.current;
+    if (!targetKey || switching || targetKey !== activeKey || !threadRef.current) return;
+    pendingBottomPinKey.current = '';
+    pinToBottom({ frames: 3 });
   }, [activeKey, messages, switching]);
 
   useLayoutEffect(() => {
@@ -1038,32 +1120,48 @@ function App() {
     el.style.overflowY = el.scrollHeight > 180 ? 'auto' : 'hidden';
   }, [draft]);
 
-  function updateScrollPosition() {
-    const el = threadRef.current;
-    if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
-    wasAtBottom.current = nearBottom;
-    setAtBottom(nearBottom);
-    if (activeKeyRef.current) {
-      scrollPositions.current.set(activeKeyRef.current, { scrollTop: el.scrollTop, atBottom: nearBottom });
+  function handleThreadWheel(e) {
+    if (isUserScrollUpWheel(e.deltaY)) {
+      cancelBottomPin();
+      programmaticScrollRef.current = false;
+      autoFollowRef.current = false;
+      wasAtBottom.current = false;
     }
   }
 
-  function scrollToBottom() {
+  function handleThreadPointerDown(e) {
     const el = threadRef.current;
     if (!el) return;
-    wasAtBottom.current = true;
-    setAtBottom(true);
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    const rect = el.getBoundingClientRect();
+    // Clicking or dragging the vertical scrollbar cancels any pending bottom pin.
+    if (e.clientX >= rect.left + el.clientWidth - 2) {
+      cancelBottomPin();
+      programmaticScrollRef.current = false;
+    }
+  }
+
+  function updateScrollPosition() {
+    const el = threadRef.current;
+    if (!el) return;
+    const next = resolveScrollFollowState(
+      { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop, clientHeight: el.clientHeight },
+      { programmatic: programmaticScrollRef.current },
+    );
+    autoFollowRef.current = next.autoFollow;
+    wasAtBottom.current = next.atBottom;
+    setAtBottom((old) => (old === next.atBottom ? old : next.atBottom));
+  }
+
+  function scrollToBottom() {
+    pinToBottom({ frames: 2 });
   }
 
   async function switchSession(session) {
     const path = typeof session === 'string' ? session : session.path;
     const epoch = ++selectionEpoch.current;
-    if (activeKeyRef.current && threadRef.current) updateScrollPosition();
+    switchingRef.current = true;
     setSwitching(true);
     setRetrySession('');
-    wasAtBottom.current = false;
     try {
       const next = await invoke('open_session', { sessionFile: path });
       if (epoch !== selectionEpoch.current) return;
@@ -1073,7 +1171,10 @@ function App() {
         return;
       }
       const key = next.sessionKey || '';
-      pendingScrollRestore.current = { sessionKey: key, ...scrollPositions.current.get(key) };
+      pendingBottomPinKey.current = key;
+      autoFollowRef.current = true;
+      wasAtBottom.current = true;
+      setAtBottom(true);
       apply(next);
       setTools({});
       setAttachments([]);
@@ -1082,28 +1183,38 @@ function App() {
     } catch {
       if (epoch === selectionEpoch.current) setRetrySession(path);
     } finally {
-      if (epoch === selectionEpoch.current) setSwitching(false);
+      if (epoch === selectionEpoch.current) {
+        switchingRef.current = false;
+        setSwitching(false);
+      }
     }
   }
 
   async function newThread() {
     if (pending.current) return;
-    if (activeKeyRef.current && threadRef.current) updateScrollPosition();
     const epoch = ++selectionEpoch.current;
     pending.current = true;
+    switchingRef.current = true;
     setSwitching(true);
     try {
       const next = await invoke('new_thread', { cwd: snapshot?.cwd });
       if (epoch !== selectionEpoch.current) return;
+      const key = next?.sessionKey || '';
+      pendingBottomPinKey.current = key;
+      autoFollowRef.current = true;
+      wasAtBottom.current = true;
+      setAtBottom(true);
       apply(next);
       setTools({});
       setAttachments([]);
       clearStream();
-      wasAtBottom.current = true;
       await loadLists({ forceSessions: true });
     } catch {
     } finally {
-      if (epoch === selectionEpoch.current) setSwitching(false);
+      if (epoch === selectionEpoch.current) {
+        switchingRef.current = false;
+        setSwitching(false);
+      }
       pending.current = false;
     }
   }
@@ -1260,6 +1371,7 @@ function App() {
     setDraft('');
     setAttachments([]);
     setPendingResume(false);
+    pinToBottom({ frames: 2 });
     if (!isBusy) {
       setBusy(true);
       busyRef.current = true;
@@ -1835,7 +1947,17 @@ function App() {
                   value={renameDraft}
                   onChange={(e) => setRenameDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
+                    if (e.key === 'End' && !paletteOpen && !renaming && !requests.length) {
+        const target = e.target;
+        const tag = target?.tagName?.toLowerCase?.() || '';
+        const isEditable = target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
+        if (!isEditable) {
+          e.preventDefault();
+          scrollToBottom();
+          return;
+        }
+      }
+      if (e.key === 'Escape') {
                       e.preventDefault();
                       cancelRename();
                     }
@@ -1991,7 +2113,17 @@ function App() {
                       e.preventDefault();
                       setThreadMatchIndex((i) => (e.shiftKey ? (i - 1 + threadMatches.length) % threadMatches.length : (i + 1) % threadMatches.length));
                     }
-                    if (e.key === 'Escape') {
+                    if (e.key === 'End' && !paletteOpen && !renaming && !requests.length) {
+        const target = e.target;
+        const tag = target?.tagName?.toLowerCase?.() || '';
+        const isEditable = target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
+        if (!isEditable) {
+          e.preventDefault();
+          scrollToBottom();
+          return;
+        }
+      }
+      if (e.key === 'Escape') {
                       e.preventDefault();
                       setThreadSearchOpen(false);
                       setThreadSearch('');
@@ -2029,9 +2161,12 @@ function App() {
                 </button>
               </div>
             )}
+            <div className="thread-stage">
             <section
               ref={threadRef}
               onScroll={updateScrollPosition}
+              onWheel={handleThreadWheel}
+              onPointerDown={handleThreadPointerDown}
               className={
                 'thread ' +
                 (switching ? 'switching ' : '') +
@@ -2068,7 +2203,7 @@ function App() {
                   </div>
                 </div>
               )}
-              <div className="messages">
+              <div className="messages" ref={messagesContainerRef}>
                 {switching && (
                   <div className="switch-progress" role="status">
                     {tr('thread.switching')}
@@ -2112,6 +2247,7 @@ function App() {
                 {busy || partial ? tr('thread.jumpNew') : tr('thread.jumpBottom')}
               </button>
             )}
+            </div>
 
             {visibleNotices.length > 0 && (
               <div className="notices" role="status">

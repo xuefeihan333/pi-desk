@@ -744,10 +744,19 @@ header button, header input, header form {
 .main-body { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
 .conversation-pane { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 
+.thread-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
 .thread {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overflow-anchor: none;
   overscroll-behavior: contain;
   padding: 0 24px;
   scrollbar-gutter: stable;
@@ -2076,10 +2085,10 @@ header button, header input, header form {
 .jump-bottom {
   position: absolute;
   left: 50%;
-  bottom: 136px;
+  bottom: 14px;
   transform: translateX(-50%);
-  z-index: 12;
-  padding: 6px 14px;
+  z-index: 20;
+  padding: 7px 15px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--frosted);
@@ -2087,9 +2096,13 @@ header button, header input, header form {
   color: var(--text);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
   box-shadow: var(--shadow-float);
+  pointer-events: auto;
+  cursor: pointer;
 }
-.jump-bottom:hover { background: var(--surface); }
+.jump-bottom:hover { background: var(--surface); border-color: var(--line-strong); }
 
 /* ==========================================================================
    Modal Dialog & Frosted Raycast Command Palette (Ctrl+K)
