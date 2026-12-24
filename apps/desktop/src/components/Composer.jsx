@@ -567,7 +567,7 @@ export function Composer({
         {queuedMessages.length > 0 && (
           <div className="queued-strip" aria-label={tr('composer.pendingCount', { count: queuedMessages.length })}>
             {queuedMessages.map((item) => (
-              <div key={item.id} className="queued-item" title={item.text}>
+              <div key={item.id} className={`queued-item ${item.mode === 'steer' ? 'steer' : ''}`} title={item.text}>
                 <span className={`queued-badge ${item.mode === 'steer' ? 'steer' : ''}`}>
                   {item.mode === 'steer' ? tr('composer.steerLabel') : tr('composer.queuedLabel')}
                 </span>
@@ -705,7 +705,7 @@ export function Composer({
               type="button"
               className="stop icon-action-btn"
               aria-label={tr('composer.stop')}
-              title={`${tr('composer.stop')} · Esc`}
+              title={tr('composer.stopTitle')}
               onClick={onAbort}
             >
               <StopIcon size={11} />

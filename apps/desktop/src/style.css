@@ -1902,28 +1902,31 @@ header button, header input, header form {
 .queued-strip {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  margin-bottom: 8px;
-  padding-bottom: 8px;
+  gap: 4px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
   border-bottom: 1px solid var(--line-subtle);
 }
 .queued-item {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 8px;
+  gap: 6px;
+  padding: 4px 8px;
   border: 1px solid var(--line-subtle);
-  border-radius: 9px;
+  border-radius: 7px;
   background: var(--soft);
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.35;
+}
+.queued-item.steer {
+  border-left: 2px solid var(--accent);
 }
 .queued-badge {
   flex: 0 0 auto;
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 550;
   background: var(--active);
   color: var(--text-secondary);
 }
@@ -1936,10 +1939,8 @@ header button, header input, header form {
   flex: 1;
   color: var(--text);
   overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .queued-item-actions {
   display: inline-flex;
