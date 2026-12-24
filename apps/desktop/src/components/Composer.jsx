@@ -277,6 +277,7 @@ export function Composer({
   draft,
   onChangeDraft,
   attachments = [],
+  queuedMessages = [],
   onAddAttachments,
   onRemoveAttachment,
   onNotify,
@@ -551,6 +552,18 @@ export function Composer({
           onSend(false);
         }}
       >
+        {queuedMessages.length > 0 && (
+          <div className="queued-strip" aria-label={tr('composer.pendingCount', { count: queuedMessages.length })}>
+            {queuedMessages.map((item) => (
+              <div key={item.id} className="queued-item" title={item.text}>
+                <span className={`queued-badge ${item.mode === 'steer' ? 'steer' : ''}`}>
+                  {item.mode === 'steer' ? tr('composer.steerLabel') : tr('composer.queuedLabel')}
+                </span>
+                <span className="queued-text">{item.text}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {attachments.length > 0 && (
           <div className="attachment-strip" aria-label={tr('composer.attach')}>
             {attachments.map((img) => (
@@ -658,11 +671,16 @@ export function Composer({
             </button>
           ) : null}
           {busy && (
-            <button type="button" disabled={!canSend} onClick={() => onSend(true)}>
+            <button type="button" className="steer-btn" disabled={!canSend} title={tr('composer.steerHint')} onClick={() => onSend(true)}>
               {tr('composer.steer')}
             </button>
           )}
-          <button className="primary send-btn" disabled={!canSend || status !== 'connected'} type="submit" title={`${tr('composer.send')} · Enter`}>
+          <button
+            className="primary send-btn"
+            disabled={!canSend || status !== 'connected'}
+            type="submit"
+            title={busy ? `${tr('composer.queueHint')} · Enter` : `${tr('composer.send')} · Enter`}
+          >
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M8 12.5V3.5M4 7.5 8 3.5l4 4" />
             </svg>

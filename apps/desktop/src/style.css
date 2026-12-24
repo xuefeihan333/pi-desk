@@ -1777,7 +1777,12 @@ header button, header input, header form {
   font-size: 11px;
   text-align: right;
 }
-.composer-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line-subtle); flex-wrap: nowrap; }
+.composer-actions { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line-subtle); flex-wrap: nowrap; }
+.composer-actions > button,
+.composer-actions > .queue {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .composer-controls {
   display: flex;
   align-items: center;
@@ -1785,7 +1790,47 @@ header button, header input, header form {
   min-width: 0;
   flex: 1;
   flex-wrap: nowrap;
+  overflow: visible;
+}
+.queued-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.queued-item {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 5px 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 8px;
+  background: var(--soft);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.queued-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--active);
+  color: var(--text-secondary);
+}
+.queued-badge.steer {
+  background: var(--accent-soft);
+  color: var(--strong);
+}
+.queued-text {
+  min-width: 0;
+  flex: 1;
+  color: var(--text-secondary);
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .composer-slash-btn {
   width: 26px;
@@ -1917,6 +1962,31 @@ header button, header input, header form {
   color: var(--danger);
   font-size: 12px;
   font-weight: 550;
+}
+.steer-btn {
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 550;
+}
+.steer-btn:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+.steer-btn:disabled {
+  border-color: var(--line);
+  background: var(--soft);
+  color: var(--text-secondary);
+  opacity: 0.72;
+}
+.primary.send-btn:disabled {
+  background: var(--soft) !important;
+  color: var(--text-secondary) !important;
+  border-color: var(--line) !important;
+  opacity: 0.78;
 }
 
 /* Docked Search Bar & Jump-to-Bottom Pill */

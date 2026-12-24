@@ -47,6 +47,7 @@ function App() {
   const [error, setError] = useState('');
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState([]);
+  const [queuedBySession, setQueuedBySession] = useState({});
   const [settings, setSettings] = useState(false);
   const [skills, setSkills] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
@@ -620,6 +621,7 @@ function App() {
         setPendingResume(false);
         setTools({});
         const settledKey = activeKeyRef.current;
+        setQueuedBySession((old) => (old[settledKey]?.length ? { ...old, [settledKey]: [] } : old));
         void api
           .invoke('snapshot', { sessionKey: settledKey })
           .then((next) => {
@@ -647,6 +649,17 @@ function App() {
       if (e.type === 'compaction_end') setCompacting({ active: false, startedAt: 0 });
       if (e.type === 'auto_retry_start') setRetryAt(Date.now() + e.delayMs);
       if (e.type === 'auto_retry_end' && e.success) setRetryAt(0);
+      if (e.type === 'message_start' && e.message.role === 'user') {
+        const userKey = eventKey || activeKeyRef.current;
+        setQueuedBySession((old) => {
+          const list = old[userKey];
+          if (!list?.length) return old;
+          const incoming = textOf(e.message).trim();
+          const idx = incoming ? list.findIndex((item) => item.text.trim() === incoming) : 0;
+          if (idx < 0) return old;
+          return { ...old, [userKey]: list.filter((_, i) => i !== idx) };
+        });
+      }
       if (e.type === 'message_start' && e.message.role === 'assistant') {
         stream.current = { ...e.message, content: [] };
         setPartial(stream.current);
@@ -940,6 +953,16 @@ function App() {
       setBusy(true);
       setTurnStartedAt(Date.now());
     }
+    const queueEntryId = isBusy ? `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` : '';
+    if (isBusy) {
+      setQueuedBySession((old) => ({
+        ...old,
+        [key]: [
+          ...(old[key] || []),
+          { id: queueEntryId, mode: steer ? 'steer' : 'followUp', text: message },
+        ],
+      }));
+    }
     await run(async () => {
       try {
         await cmd('prompt', {
@@ -960,6 +983,12 @@ function App() {
         const next = await invoke('snapshot', { sessionKey: key });
         if (activeKeyRef.current === key) apply(next);
       } catch (err) {
+        if (isBusy && queueEntryId) {
+          setQueuedBySession((old) => ({
+            ...old,
+            [key]: (old[key] || []).filter((item) => item.id !== queueEntryId),
+          }));
+        }
         if (!isBusy && activeKeyRef.current === key) {
           setBusy(false);
           setTurnStartedAt(0);
@@ -1737,6 +1766,7 @@ function App() {
                 setDraft(value);
               }}
               attachments={attachments}
+              queuedMessages={queuedBySession[activeKey] || []}
               onAddAttachments={(items) => setAttachments((old) => [...old, ...items].slice(0, 5))}
               onRemoveAttachment={(id) => setAttachments((old) => old.filter((item) => item.id !== id))}
               onNotify={pushToast}

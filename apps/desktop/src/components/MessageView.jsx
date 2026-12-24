@@ -230,11 +230,17 @@ function StepChecklistCard({ steps }) {
 
 function StepRow({ step, defaultOpen }) {
   const { lang, tr } = useI18n();
+  const [open, setOpen] = useState(Boolean(defaultOpen));
+
+  useEffect(() => {
+    setOpen(Boolean(defaultOpen));
+  }, [defaultOpen]);
+
   if (step.kind === 'thought') {
     const charCount = step.text.length;
     const preview = step.text.replace(/\s+/g, ' ').slice(0, 64);
     return (
-      <details className="tool-row thought-row" open={defaultOpen}>
+      <details className="tool-row thought-row" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary>
           <span className="activity-verb">{tr('msg.thought')}</span>
           <span className="activity-target thought-preview">
@@ -253,7 +259,7 @@ function StepRow({ step, defaultOpen }) {
   if (step.kind === 'note') {
     const preview = step.text.replace(/\s+/g, ' ').slice(0, 64);
     return (
-      <details className="tool-row note-row" open={defaultOpen}>
+      <details className="tool-row note-row" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary>
           <span className="activity-verb">{tr('msg.note')}</span>
           <span className="activity-target">
@@ -274,7 +280,11 @@ function StepRow({ step, defaultOpen }) {
   const badgeClass = desc.extBadge ? `ext-badge ext-${desc.extBadge.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}` : '';
 
   return (
-    <details className={`tool-row activity-row ${tone}`} open={defaultOpen || step.isError}>
+    <details
+      className={`tool-row activity-row ${tone}`}
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
       <summary title={desc.fullPath || summarizeToolCall(step.name, step.args, lang)}>
         <span className="activity-verb">{desc.verb}</span>
         {desc.extBadge && <span className={badgeClass}>{desc.extBadge}</span>}
@@ -542,7 +552,7 @@ export const Message = memo(function Message({
           <details
             ref={processRef}
             className="process-group quiet-process"
-            open={groupOpen || (streaming && !text && activitySteps.length > 0 && activitySteps.some((s) => s.running))}
+            open={groupOpen}
             onToggle={(e) => setGroupOpen(e.currentTarget.open)}
           >
             <summary>
