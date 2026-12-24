@@ -27,8 +27,34 @@ jobs:
         with:
           node-version: "22.19.0"
 
+      - name: Verify package.json version matches release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $pkgVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tagVersion = "${{ github.ref_name }}".TrimStart('v')
+          if ($pkgVersion -ne $tagVersion) {
+            throw "Version mismatch: package.json is '$pkgVersion' but tag is '${{ github.ref_name }}'"
+          }
+          Write-Host "Version verified: $pkgVersion"
+
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        shell: pwsh
+        run: |
+          if (Test-Path pnpm-lock.yaml) {
+            pnpm install --frozen-lockfile
+          } else {
+            pnpm install --no-frozen-lockfile
+          }
+
+      - name: Upload generated lockfile (if missing in repo)
+        if: hashFiles('pnpm-lock.yaml') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pnpm-lock-yaml
+          path: pnpm-lock.yaml
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Run desktop unit tests
         run: pnpm desktop:test
