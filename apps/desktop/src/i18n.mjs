@@ -140,6 +140,8 @@ const MESSAGES = {
     'composer.queue': '排队追加',
     'composer.queuedLabel': '排队中',
     'composer.steerLabel': '插话',
+    'composer.steerNow': '立即插话',
+    'composer.removeQueued': '撤回',
     'composer.steerHint': '立即调整方向',
     'composer.queueHint': '等当前回复完成后追加',
     'composer.nextTurnSuffix': ' · 下轮',
@@ -315,6 +317,7 @@ const MESSAGES = {
     'toast.modelSwitchFailed': '切换模型失败：{error}',
     'toast.thinkingSwitchFailed': '切换思考深度失败：{error}',
     'toast.thinkingUnsupported': '新模型不支持思考深度 {label}，已保留默认',
+    'toast.snapshotRefreshFailed': '消息已发送，但刷新状态失败：{error}',
     'compaction.label': '已压缩上下文（以上为历史记录，展开查看摘要）',
     'compaction.tokensBefore': '压缩前 {count}',
 
@@ -507,6 +510,8 @@ const MESSAGES = {
     'composer.queue': 'Queue',
     'composer.queuedLabel': 'Queued',
     'composer.steerLabel': 'Steer',
+    'composer.steerNow': 'Steer now',
+    'composer.removeQueued': 'Remove',
     'composer.steerHint': 'Redirect the current turn immediately',
     'composer.queueHint': 'Send right after the current turn finishes',
     'composer.nextTurnSuffix': ' · next',
@@ -682,6 +687,7 @@ const MESSAGES = {
     'toast.modelSwitchFailed': 'Failed to switch model: {error}',
     'toast.thinkingSwitchFailed': 'Failed to switch thinking level: {error}',
     'toast.thinkingUnsupported': 'New model does not support thinking level {label}',
+    'toast.snapshotRefreshFailed': 'Message sent, but failed to refresh view: {error}',
     'compaction.label': 'Context compacted (earlier history preserved — click for summary)',
     'compaction.tokensBefore': '{count} before',
 

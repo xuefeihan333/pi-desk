@@ -1802,11 +1802,11 @@ header button, header input, header form {
 }
 .queued-item {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 7px;
-  padding: 5px 8px;
+  padding: 6px 8px;
   border: 1px solid var(--line-subtle);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--soft);
   font-size: 12px;
   line-height: 1.4;
@@ -1827,10 +1827,48 @@ header button, header input, header form {
 .queued-text {
   min-width: 0;
   flex: 1;
-  color: var(--text-secondary);
+  color: var(--text);
   overflow: hidden;
-  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+.queued-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.queued-steer-btn {
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 550;
   white-space: nowrap;
+}
+.queued-steer-btn:hover {
+  border-color: var(--accent);
+  color: var(--strong);
+}
+.queued-remove-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+}
+.queued-remove-btn:hover {
+  background: var(--hover);
+  color: var(--text);
 }
 .composer-slash-btn {
   width: 26px;

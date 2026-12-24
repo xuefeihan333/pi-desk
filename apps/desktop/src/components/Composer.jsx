@@ -278,6 +278,8 @@ export function Composer({
   onChangeDraft,
   attachments = [],
   queuedMessages = [],
+  onSteerQueued,
+  onRemoveQueued,
   pendingModel = null,
   pendingThinking = '',
   onAddAttachments,
@@ -568,6 +570,31 @@ export function Composer({
                   {item.mode === 'steer' ? tr('composer.steerLabel') : tr('composer.queuedLabel')}
                 </span>
                 <span className="queued-text">{item.text}</span>
+                {item.mode !== 'steer' && (
+                  <div className="queued-item-actions">
+                    {onSteerQueued && (
+                      <button
+                        type="button"
+                        className="queued-steer-btn"
+                        title={tr('composer.steerHint')}
+                        onClick={() => onSteerQueued(item.id)}
+                      >
+                        {tr('composer.steerNow')}
+                      </button>
+                    )}
+                    {onRemoveQueued && (
+                      <button
+                        type="button"
+                        className="queued-remove-btn"
+                        aria-label={tr('composer.removeQueued')}
+                        title={tr('composer.removeQueued')}
+                        onClick={() => onRemoveQueued(item.id)}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             ))}
           </div>

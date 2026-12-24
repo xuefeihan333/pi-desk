@@ -2,6 +2,12 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createRoot } from 'react-dom/client';
 import { retryDesktopConnection } from './retry-action.mjs';
 import {
+  applyPromptOutcomeToQueue,
+  clearSteerItems,
+  removeDeliveredSteer,
+  resolvePromptDisposition,
+} from './queue-policy.mjs';
+import {
   formatExtensionContent,
   formatShortWorkspace,
   isSessionEffectivelyArchived,
@@ -152,6 +158,9 @@ function App() {
   const pendingModelRef = useRef({});
   const pendingThinkingRef = useRef({});
   const applyingPendingRef = useRef(new Set());
+  const queuedBySessionRef = useRef({});
+  const abortedSessionsRef = useRef(new Set());
+  const flushingQueueRef = useRef(new Set());
   const busyRef = useRef(false);
   const quoteHandlerRef = useRef();
   const forkHandlerRef = useRef();
@@ -161,38 +170,56 @@ function App() {
   const aiTitledSessions = useRef(new Set());
   const manuallyRenamedSessions = useRef(new Set());
 
-  function applyPendingSwitches(settledKey) {
+  function updateSessionQueue(key, updater) {
+    const prev = queuedBySessionRef.current[key] || [];
+    const next = updater(prev);
+    queuedBySessionRef.current = { ...queuedBySessionRef.current, [key]: next };
+    setQueuedBySession((old) => ({ ...old, [key]: next }));
+    return next;
+  }
+
+  async function applyPendingSwitches(settledKey) {
     if (!settledKey || applyingPendingRef.current.has(settledKey)) return;
     const nextModel = pendingModelRef.current[settledKey];
     const nextThinking = pendingThinkingRef.current[settledKey];
     if (!nextModel && !nextThinking) return;
     applyingPendingRef.current.add(settledKey);
-    void (async () => {
-      try {
-        let availableLevels = settledKey === activeKeyRef.current ? levels : null;
-        let modelApplied = !nextModel;
-        if (nextModel) {
-          try {
-            await cmd('set_model', { sessionKey: settledKey, provider: nextModel.provider, modelId: nextModel.modelId });
-            const result = await cmd('get_available_thinking_levels', { sessionKey: settledKey });
-            if (Array.isArray(result?.levels)) {
-              availableLevels = result.levels;
-              if (settledKey === activeKeyRef.current) setLevels(result.levels);
-            }
-            delete pendingModelRef.current[settledKey];
-            setPendingModelBySession((old) => {
-              if (!old[settledKey]) return old;
-              const copy = { ...old };
-              delete copy[settledKey];
-              return copy;
-            });
-            modelApplied = true;
-          } catch (err) {
-            pushToast(trRef.current('toast.modelSwitchFailed', { error: err?.message || String(err) }), 'error');
+    try {
+      let availableLevels = settledKey === activeKeyRef.current ? levels : null;
+      let modelApplied = !nextModel;
+      if (nextModel) {
+        try {
+          await cmd('set_model', { sessionKey: settledKey, provider: nextModel.provider, modelId: nextModel.modelId });
+          const result = await cmd('get_available_thinking_levels', { sessionKey: settledKey });
+          if (Array.isArray(result?.levels)) {
+            availableLevels = result.levels;
+            if (settledKey === activeKeyRef.current) setLevels(result.levels);
           }
+          delete pendingModelRef.current[settledKey];
+          setPendingModelBySession((old) => {
+            if (!old[settledKey]) return old;
+            const copy = { ...old };
+            delete copy[settledKey];
+            return copy;
+          });
+          modelApplied = true;
+        } catch (err) {
+          pushToast(trRef.current('toast.modelSwitchFailed', { error: err?.message || String(err) }), 'error');
         }
-        if (nextThinking && modelApplied) {
-          if (nextModel && Array.isArray(availableLevels) && availableLevels.length > 0 && !availableLevels.includes(nextThinking)) {
+      }
+      if (nextThinking && modelApplied) {
+        if (nextModel && Array.isArray(availableLevels) && availableLevels.length > 0 && !availableLevels.includes(nextThinking)) {
+          delete pendingThinkingRef.current[settledKey];
+          setPendingThinkingBySession((old) => {
+            if (!old[settledKey]) return old;
+            const copy = { ...old };
+            delete copy[settledKey];
+            return copy;
+          });
+          pushToast(trRef.current('toast.thinkingUnsupported', { label: nextThinking }), 'info');
+        } else {
+          try {
+            await cmd('set_thinking_level', { sessionKey: settledKey, level: nextThinking });
             delete pendingThinkingRef.current[settledKey];
             setPendingThinkingBySession((old) => {
               if (!old[settledKey]) return old;
@@ -200,26 +227,132 @@ function App() {
               delete copy[settledKey];
               return copy;
             });
-            pushToast(trRef.current('toast.thinkingUnsupported', { label: nextThinking }), 'info');
-          } else {
-            try {
-              await cmd('set_thinking_level', { sessionKey: settledKey, level: nextThinking });
-              delete pendingThinkingRef.current[settledKey];
-              setPendingThinkingBySession((old) => {
-                if (!old[settledKey]) return old;
-                const copy = { ...old };
-                delete copy[settledKey];
-                return copy;
-              });
-            } catch (err) {
-              pushToast(trRef.current('toast.thinkingSwitchFailed', { error: err?.message || String(err) }), 'error');
-            }
+          } catch (err) {
+            pushToast(trRef.current('toast.thinkingSwitchFailed', { error: err?.message || String(err) }), 'error');
           }
         }
-      } finally {
-        applyingPendingRef.current.delete(settledKey);
       }
-    })();
+    } finally {
+      applyingPendingRef.current.delete(settledKey);
+    }
+  }
+
+  async function flushNextQueued(settledKey) {
+    if (!settledKey) return;
+    // Clear any in-flight steer items that completed with the turn.
+    updateSessionQueue(settledKey, clearSteerItems);
+    if (abortedSessionsRef.current.has(settledKey)) {
+      abortedSessionsRef.current.delete(settledKey);
+      return;
+    }
+    if (flushingQueueRef.current.has(settledKey)) return;
+    const pending = queuedBySessionRef.current[settledKey] || [];
+    const nextItem = pending.find((item) => item.mode === 'followUp');
+    if (!nextItem) return;
+    flushingQueueRef.current.add(settledKey);
+    updateSessionQueue(settledKey, (list) => list.filter((item) => item.id !== nextItem.id));
+    if (settledKey === activeKeyRef.current) {
+      setBusy(true);
+      busyRef.current = true;
+      setTurnStartedAt(Date.now());
+    }
+    try {
+      const result = await cmd('prompt', {
+        sessionKey: settledKey,
+        message: nextItem.text,
+        ...(nextItem.images?.length ? { images: nextItem.images } : {}),
+      });
+      const outcome = resolvePromptDisposition(result?.disposition, { wasBusy: false });
+      updateSessionQueue(settledKey, (list) =>
+        applyPromptOutcomeToQueue(list, {
+          id: nextItem.id,
+          item: nextItem,
+          disposition: result?.disposition,
+          wasBusy: false,
+        }),
+      );
+      if (settledKey === activeKeyRef.current) {
+        if (outcome.busy === false) {
+          setBusy(false);
+          busyRef.current = false;
+          setTurnStartedAt(0);
+        } else if (outcome.busy === true) {
+          setBusy(true);
+          busyRef.current = true;
+          setTurnStartedAt((old) => old || Date.now());
+        }
+      }
+    } catch (err) {
+      // Restore item to the front of the queue so nothing is silently lost.
+      updateSessionQueue(settledKey, (list) => [nextItem, ...list]);
+      if (settledKey === activeKeyRef.current) {
+        setBusy(false);
+        busyRef.current = false;
+        setTurnStartedAt(0);
+      }
+      pushToast(err?.message || String(err), 'error');
+    } finally {
+      flushingQueueRef.current.delete(settledKey);
+    }
+  }
+
+  async function steerQueuedItem(id) {
+    const key = activeKeyRef.current;
+    const item = (queuedBySessionRef.current[key] || []).find((entry) => entry.id === id);
+    if (!item || status !== 'connected') return;
+    abortedSessionsRef.current.delete(key);
+    const isNowBusy = busyRef.current;
+    if (isNowBusy) {
+      updateSessionQueue(key, (list) => list.map((entry) => (entry.id === id ? { ...entry, mode: 'steer' } : entry)));
+    } else {
+      updateSessionQueue(key, (list) => list.filter((entry) => entry.id !== id));
+      setBusy(true);
+      busyRef.current = true;
+      setTurnStartedAt(Date.now());
+    }
+    try {
+      const result = await cmd('prompt', {
+        sessionKey: key,
+        message: item.text,
+        ...(item.images?.length ? { images: item.images } : {}),
+        ...(isNowBusy ? { streamingBehavior: 'steer' } : {}),
+      });
+      const outcome = resolvePromptDisposition(result?.disposition, { wasBusy: isNowBusy });
+      updateSessionQueue(key, (list) =>
+        applyPromptOutcomeToQueue(list, {
+          id,
+          item,
+          disposition: result?.disposition,
+          wasBusy: isNowBusy,
+        }),
+      );
+      if (activeKeyRef.current === key) {
+        if (outcome.busy === false) {
+          setBusy(false);
+          busyRef.current = false;
+          setTurnStartedAt(0);
+        } else if (outcome.busy === true) {
+          setBusy(true);
+          busyRef.current = true;
+          setTurnStartedAt((old) => old || Date.now());
+        }
+      }
+    } catch (err) {
+      if (isNowBusy) {
+        updateSessionQueue(key, (list) => list.map((entry) => (entry.id === id ? { ...entry, mode: 'followUp' } : entry)));
+      } else {
+        updateSessionQueue(key, (list) => [item, ...list]);
+        setBusy(false);
+        busyRef.current = false;
+        setTurnStartedAt(0);
+      }
+      pushToast(err?.message || String(err), 'error');
+    }
+  }
+
+  function removeQueuedItem(id) {
+    const key = activeKeyRef.current;
+    updateSessionQueue(key, (list) => list.filter((entry) => entry.id !== id));
   }
 
   function dismissToast(id) {
@@ -679,6 +812,11 @@ function App() {
         }
         return;
       }
+      if (e.type === 'message_start' && e.message?.role === 'user') {
+        const userKey = eventKey || activeKeyRef.current;
+        const incoming = textOf(e.message);
+        updateSessionQueue(userKey, (list) => removeDeliveredSteer(list, incoming));
+      }
       if (eventKey && activeKeyRef.current && eventKey !== activeKeyRef.current) {
         if (e.type === 'extension_ui_request' && e.method === 'set_editor_text') updateDraft(eventKey, e.text || '');
         if (
@@ -706,7 +844,12 @@ function App() {
                 : t,
             ),
           );
-          if (e.type === 'agent_settled') applyPendingSwitches(eventKey);
+          if (e.type === 'agent_settled') {
+            void (async () => {
+              await applyPendingSwitches(eventKey);
+              await flushNextQueued(eventKey);
+            })();
+          }
         }
         return;
       }
@@ -743,8 +886,10 @@ function App() {
         setPendingResume(false);
         setTools({});
         const settledKey = activeKeyRef.current;
-        setQueuedBySession((old) => (old[settledKey]?.length ? { ...old, [settledKey]: [] } : old));
-        applyPendingSwitches(settledKey);
+        void (async () => {
+          await applyPendingSwitches(settledKey);
+          await flushNextQueued(settledKey);
+        })();
         void api
           .invoke('snapshot', { sessionKey: settledKey })
           .then((next) => {
@@ -772,17 +917,6 @@ function App() {
       if (e.type === 'compaction_end') setCompacting({ active: false, startedAt: 0 });
       if (e.type === 'auto_retry_start') setRetryAt(Date.now() + e.delayMs);
       if (e.type === 'auto_retry_end' && e.success) setRetryAt(0);
-      if (e.type === 'message_start' && e.message.role === 'user') {
-        const userKey = eventKey || activeKeyRef.current;
-        setQueuedBySession((old) => {
-          const list = old[userKey];
-          if (!list?.length) return old;
-          const incoming = textOf(e.message).trim();
-          const idx = incoming ? list.findIndex((item) => item.text.trim() === incoming) : 0;
-          if (idx < 0) return old;
-          return { ...old, [userKey]: list.filter((_, i) => i !== idx) };
-        });
-      }
       if (e.type === 'message_start' && e.message.role === 'assistant') {
         stream.current = { ...e.message, content: [] };
         setPartial(stream.current);
@@ -1077,7 +1211,21 @@ function App() {
     const images = currentAttachments.length
       ? currentAttachments.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))
       : undefined;
-    const isBusy = busy;
+    const isBusy = busyRef.current;
+    abortedSessionsRef.current.delete(key);
+    // Queue follow-ups client-side so users can inspect, promote to immediate steer, or withdraw them cleanly.
+    if (isBusy && !steer) {
+      const queueEntryId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      updateDraft(key, '');
+      setDraft('');
+      setAttachments([]);
+      updateSessionQueue(key, (list) => [
+        ...list,
+        { id: queueEntryId, mode: 'followUp', text: message, images },
+      ]);
+      requestAnimationFrame(() => composerRef.current?.focus());
+      return;
+    }
     const shouldAutoTitle =
       !isBusy &&
       !snapshotRef.current?.state?.sessionName &&
@@ -1091,46 +1239,30 @@ function App() {
     setPendingResume(false);
     if (!isBusy) {
       setBusy(true);
+      busyRef.current = true;
       setTurnStartedAt(Date.now());
     }
-    const queueEntryId = isBusy ? `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` : '';
+    const queueEntryId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const queueItem = { id: queueEntryId, mode: 'steer', text: message, images };
     if (isBusy) {
-      setQueuedBySession((old) => ({
-        ...old,
-        [key]: [
-          ...(old[key] || []),
-          { id: queueEntryId, mode: steer ? 'steer' : 'followUp', text: message },
-        ],
-      }));
+      updateSessionQueue(key, (list) => [...list, queueItem]);
     }
     await run(async () => {
+      let result;
       try {
-        await cmd('prompt', {
+        result = await cmd('prompt', {
           sessionKey: key,
           message,
           ...(images ? { images } : {}),
-          ...(isBusy ? { streamingBehavior: steer ? 'steer' : 'followUp' } : {}),
+          ...(isBusy ? { streamingBehavior: 'steer' } : {}),
         });
-        if (shouldAutoTitle) {
-          const suggested = suggestSessionTitle([{ role: 'user', content: message }]);
-          if (suggested && suggested !== '新对话') {
-            autoTitledSessions.current.add(key);
-            void cmd('set_session_name', { sessionKey: key, name: suggested })
-              .then(() => loadSessions(key, { force: true }))
-              .catch(() => {});
-          }
-        }
-        const next = await invoke('snapshot', { sessionKey: key });
-        if (activeKeyRef.current === key) apply(next);
       } catch (err) {
         if (isBusy && queueEntryId) {
-          setQueuedBySession((old) => ({
-            ...old,
-            [key]: (old[key] || []).filter((item) => item.id !== queueEntryId),
-          }));
+          updateSessionQueue(key, (list) => list.filter((item) => item.id !== queueEntryId));
         }
         if (!isBusy && activeKeyRef.current === key) {
           setBusy(false);
+          busyRef.current = false;
           setTurnStartedAt(0);
         }
         if (draftRevisions.current.get(key) === clearedRevision) {
@@ -1141,6 +1273,44 @@ function App() {
           }
         }
         throw err;
+      }
+
+      const outcome = resolvePromptDisposition(result?.disposition, { wasBusy: isBusy });
+      updateSessionQueue(key, (list) =>
+        applyPromptOutcomeToQueue(list, {
+          id: queueEntryId,
+          item: queueItem,
+          disposition: result?.disposition,
+          wasBusy: isBusy,
+        }),
+      );
+      if (activeKeyRef.current === key) {
+        if (outcome.busy === false) {
+          setBusy(false);
+          busyRef.current = false;
+          setTurnStartedAt(0);
+        } else if (outcome.busy === true) {
+          setBusy(true);
+          busyRef.current = true;
+          setTurnStartedAt((old) => old || Date.now());
+        }
+      }
+      if (shouldAutoTitle && !outcome.handledImmediately) {
+        const suggested = suggestSessionTitle([{ role: 'user', content: message }]);
+        if (suggested && suggested !== '新对话') {
+          autoTitledSessions.current.add(key);
+          void cmd('set_session_name', { sessionKey: key, name: suggested })
+            .then(() => loadSessions(key, { force: true }))
+            .catch(() => {});
+        }
+      }
+      // Snapshot refresh is decoupled from prompt acceptance so a transient refresh failure
+      // never rolls back the queue preview or restores the draft (avoiding duplicate resend).
+      try {
+        const next = await api.invoke('snapshot', { sessionKey: key });
+        if (activeKeyRef.current === key && next) apply(next);
+      } catch (snapErr) {
+        pushToast(trRef.current('toast.snapshotRefreshFailed', { error: snapErr?.message || String(snapErr) }), 'error');
       }
     });
   }
@@ -1226,11 +1396,15 @@ function App() {
   }
 
   async function abortRun() {
+    const key = activeKeyRef.current;
+    abortedSessionsRef.current.add(key);
+    updateSessionQueue(key, clearSteerItems);
     await run(async () => {
       await cmd('abort');
       setBusy(false);
+      busyRef.current = false;
       setRetryAt(0);
-      apply(await invoke('snapshot', { sessionKey: activeKeyRef.current }));
+      apply(await invoke('snapshot', { sessionKey: key }));
     });
   }
 
@@ -1923,6 +2097,8 @@ function App() {
               }}
               attachments={attachments}
               queuedMessages={queuedBySession[activeKey] || []}
+              onSteerQueued={(id) => void steerQueuedItem(id)}
+              onRemoveQueued={(id) => removeQueuedItem(id)}
               pendingModel={pendingModelBySession[activeKey] || null}
               pendingThinking={pendingThinkingBySession[activeKey] || ''}
               onAddAttachments={(items) => setAttachments((old) => [...old, ...items].slice(0, 5))}
