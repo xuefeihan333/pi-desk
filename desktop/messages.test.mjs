@@ -145,3 +145,34 @@ test('readCompactedFullTranscript checks active branch only and caches by file s
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('readCompactedFullTranscript handles multiple consecutive compactions and custom messages after last compaction', () => {
+  clearCompactedTranscriptCache();
+  const dir = mkdtempSync(join(tmpdir(), 'pi-compact-multi-'));
+  const file = join(dir, 'multi.jsonl');
+  try {
+    writeFileSync(
+      file,
+      [
+        { type: 'session', id: 'root' },
+        { type: 'message', id: 'u1', parentId: 'root', message: { role: 'user', content: 'turn 1' } },
+        { type: 'compaction', id: 'c1', parentId: 'u1', summary: 'summary 1', tokensBefore: 10000 },
+        { type: 'message', id: 'u2', parentId: 'c1', message: { role: 'user', content: 'turn 2' } },
+        { type: 'compaction', id: 'c2', parentId: 'u2', summary: 'summary 2', tokensBefore: 'bad' },
+        { type: 'custom_message', id: 'cm-after', parentId: 'c2', customType: 'notice', content: 'after compact', display: true },
+      ].map((e) => JSON.stringify(e)).join('\n') + '\n',
+      'utf8',
+    );
+    const full = readCompactedFullTranscript(file);
+    assert.equal(full.length, 5);
+    assert.equal(full[1].role, 'compaction');
+    assert.equal(full[1].summary, 'summary 1');
+    assert.equal(full[1].tokensBefore, 10000);
+    assert.equal(full[3].role, 'compaction');
+    assert.equal(full[3].tokensBefore, undefined);
+    assert.equal(full[4].role, 'custom');
+    assert.equal(full[4].content, 'after compact');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

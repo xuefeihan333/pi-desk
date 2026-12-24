@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { normalizeLang, t } from './i18n.mjs';
 import {
   classifyTool,
@@ -11,6 +14,8 @@ import {
   summarizeToolCall,
   thinkingLabel,
 } from './process-display.mjs';
+
+const srcDir = fileURLToPath(new URL('.', import.meta.url));
 
 test('i18n translates Chinese and English keys with interpolation and safe fallback', () => {
   assert.equal(normalizeLang('en'), 'en');
@@ -36,4 +41,22 @@ test('process-display helpers localize cleanly when lang is en', () => {
   );
   const groups = groupSessionsByDate([{ id: '1', modified: new Date(2026, 11, 24, 9, 0, 0) }], new Date(2026, 11, 24, 15, 0, 0), 'en');
   assert.equal(groups[0].label, 'Today');
+});
+
+test('JSX components do not contain hardcoded Chinese aria-label, title, or placeholder attributes', () => {
+  const compDir = join(srcDir, 'components');
+  const files = [
+    join(srcDir, 'main.jsx'),
+    ...readdirSync(compDir)
+      .filter((name) => name.endsWith('.jsx'))
+      .map((name) => join(compDir, name)),
+  ];
+  const hardcodedAttr = /(?:aria-label|title|placeholder)="[^"]*[\u4e00-\u9fff][^"]*"/g;
+  const offenders = [];
+  for (const file of files) {
+    const content = readFileSync(file, 'utf8');
+    const hits = content.match(hardcodedAttr);
+    if (hits) offenders.push(`${file}: ${hits.join(', ')}`);
+  }
+  assert.deepEqual(offenders, []);
 });

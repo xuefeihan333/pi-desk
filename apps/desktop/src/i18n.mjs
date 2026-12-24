@@ -16,6 +16,7 @@ const MESSAGES = {
 
     'sidebar.newChat': '新建对话',
     'sidebar.chooseWorkspace': '选择工作目录',
+    'sidebar.workspaceBlocked': '有后台任务正在运行，请先停止后再切换全局工作目录',
     'sidebar.conversations': '对话',
     'sidebar.pinned': '置顶',
     'sidebar.archived': '归档',
@@ -155,6 +156,10 @@ const MESSAGES = {
     'msg.quote': '引用',
     'msg.fork': '从此处分支',
     'msg.forkTitle': '从这条消息创建新的分支会话',
+    'msg.imageAlt': '附件图片 {index}',
+    'msg.imageZoomTitle': '点击查看大图',
+    'msg.imagePreview': '图片预览',
+    'msg.imagePreviewClose': '关闭图片预览',
     'msg.stepListLabel': '任务步骤',
     'msg.thought': '思考',
     'msg.note': '说明',
@@ -358,6 +363,10 @@ const MESSAGES = {
     'code.enableWrap': '开启自动换行',
     'code.disableWrap': '关闭自动换行',
     'code.copyLabel': '复制代码',
+
+    'diag.title': '诊断信息预览',
+    'diag.notice': '以下内容包含本地路径与最近脱敏日志，复制前请先核对不含敏感信息。',
+    'diag.copyConfirm': '确认复制',
   },
   en: {
     'brand.subtitle': 'Local Desk',
@@ -374,6 +383,7 @@ const MESSAGES = {
 
     'sidebar.newChat': 'New chat',
     'sidebar.chooseWorkspace': 'Choose workspace',
+    'sidebar.workspaceBlocked': 'Stop running background tasks before switching the global workspace',
     'sidebar.conversations': 'Chats',
     'sidebar.pinned': 'Pinned',
     'sidebar.archived': 'Archived',
@@ -513,6 +523,10 @@ const MESSAGES = {
     'msg.quote': 'Quote',
     'msg.fork': 'Fork here',
     'msg.forkTitle': 'Create a new branch session from this message',
+    'msg.imageAlt': 'Attachment {index}',
+    'msg.imageZoomTitle': 'Click to view full size',
+    'msg.imagePreview': 'Image preview',
+    'msg.imagePreviewClose': 'Close image preview',
     'msg.stepListLabel': 'Task steps',
     'msg.thought': 'Thought',
     'msg.note': 'Note',
@@ -716,6 +730,10 @@ const MESSAGES = {
     'code.enableWrap': 'Enable word wrap',
     'code.disableWrap': 'Disable word wrap',
     'code.copyLabel': 'Copy code',
+
+    'diag.title': 'Diagnostics preview',
+    'diag.notice': 'Review before sharing: this text includes local paths and recent redacted logs.',
+    'diag.copyConfirm': 'Copy to clipboard',
   },
 };
 

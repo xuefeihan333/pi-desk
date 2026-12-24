@@ -2901,6 +2901,12 @@ header button, header input, header form {
   background: var(--strong);
   color: var(--strong-fg);
 }
+.diag-dialog {
+  width: min(640px, calc(100vw - 32px));
+}
+.diag-preview {
+  max-height: min(52vh, 420px);
+}
 .theme-segmented button {
   padding: 6px 8px;
   border-radius: 7px;

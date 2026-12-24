@@ -332,6 +332,9 @@ function startSessionWatch(worker) {
   if (!worker?.sessionFile) return;
   worker.sessionWatcher = createSessionWatcher({
     filePath: worker.sessionFile,
+    onError: (err) => {
+      diagnostics.write('warn', `watcher:${worker.key}`, err?.message || String(err));
+    },
     onUpdate: ({ messages, sessionName, messageCount }) => {
       if (workers.get(worker.key) !== worker || worker.connection !== 'closed') return;
       worker.messageCount = messageCount;

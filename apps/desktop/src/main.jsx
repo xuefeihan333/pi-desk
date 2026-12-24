@@ -17,6 +17,7 @@ import { CommandPalette } from './components/CommandPalette.jsx';
 import { CountdownStatus } from './components/CountdownStatus.jsx';
 import { UiDialog } from './components/UiDialog.jsx';
 import { SetupModal } from './components/SetupModal.jsx';
+import { DiagnosticsModal } from './components/DiagnosticsModal.jsx';
 import { BranchIcon, CloseIcon, EditIcon, PlusIcon, SettingsIcon, SidebarIcon, SparkleIcon } from './components/Icons.jsx';
 import { normalizeLang, t as translate } from './i18n.mjs';
 import { I18nProvider } from './i18n-context.jsx';
@@ -73,6 +74,8 @@ function App() {
   const [setupLogs, setSetupLogs] = useState([]);
   const [setupResultMessage, setSetupResultMessage] = useState('');
   const [setupResultTone, setSetupResultTone] = useState('');
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [diagSummary, setDiagSummary] = useState('');
   const [filter, setFilter] = useState('');
   const [processOpen, setProcessOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -1542,6 +1545,10 @@ function App() {
     if (treeOpen && status === 'connected') void loadBranchTree(activeKey);
   }, [activeKey, messages.length, treeOpen]);
 
+  const hasBackgroundBusy = useMemo(
+    () => workerThreads.some((t) => t.busy || t.pendingResume || t.hasPendingInput),
+    [workerThreads],
+  );
   const inspectorOpen = settings || pluginsOpen || skills || treeOpen;
 
   return (
@@ -1553,6 +1560,7 @@ function App() {
         current={current}
         working={working}
         busy={busy}
+        hasBackgroundBusy={hasBackgroundBusy}
         sessionView={sessionView}
         setSessionView={setSessionView}
         sessionScope={sessionScope}
@@ -1991,8 +1999,8 @@ function App() {
               run(async () => {
                 const res = await invoke('get_diagnostics_summary');
                 if (res?.summary) {
-                  await navigator.clipboard?.writeText(res.summary);
-                  pushToast(tr('toast.diagnosticsCopied'), 'ok');
+                  setDiagSummary(res.summary);
+                  setDiagOpen(true);
                 }
               })
             }
@@ -2027,7 +2035,7 @@ function App() {
             <div key={item.id} className={`toast-item tone-${item.tone}`}>
               <span>{item.text}</span>
               {item.tone === 'error' && (
-                <button type="button" aria-label="关闭提示" onClick={() => dismissToast(item.id)}>
+                <button type="button" aria-label={tr('common.close')} onClick={() => dismissToast(item.id)}>
                   ×
                 </button>
               )}
@@ -2070,6 +2078,14 @@ function App() {
           }}
         />
       )}
+
+      <DiagnosticsModal
+        open={diagOpen}
+        summary={diagSummary}
+        onClose={() => setDiagOpen(false)}
+        onCopied={() => pushToast(tr('toast.diagnosticsCopied'), 'ok')}
+        onOpenLogsDir={() => void run(() => invoke('open_logs_dir'))}
+      />
 
       <SetupModal
         open={setupOpen}

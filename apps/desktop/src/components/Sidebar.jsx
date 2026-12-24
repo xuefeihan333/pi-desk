@@ -42,6 +42,7 @@ export function Sidebar({
   current,
   working,
   busy,
+  hasBackgroundBusy = false,
   sessionView,
   setSessionView,
   sessionScope = 'all',
@@ -182,7 +183,12 @@ export function Sidebar({
         <PlusIcon size={14} />
         <span>{tr('sidebar.newChat')}</span>
       </button>
-      <button className="workspace" disabled={working || busy} onClick={onChooseWorkspace} title={snapshot?.cwd}>
+      <button
+        className="workspace"
+        disabled={working || busy || hasBackgroundBusy}
+        onClick={onChooseWorkspace}
+        title={hasBackgroundBusy ? tr('sidebar.workspaceBlocked') : snapshot?.cwd}
+      >
         <span className="workspace-icon" aria-hidden="true">
           <FolderIcon size={14} />
         </span>

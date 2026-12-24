@@ -640,8 +640,8 @@ export const Message = memo(function Message({
                   key={idx}
                   className="message-image"
                   src={src}
-                  alt={`附件图片 ${idx + 1}`}
-                  title="点击查看大图"
+                  alt={tr('msg.imageAlt', { index: idx + 1 })}
+                  title={tr('msg.imageZoomTitle')}
                   onClick={() => setLightboxSrc(src)}
                 />
               );
@@ -650,11 +650,11 @@ export const Message = memo(function Message({
         )}
 
         {lightboxSrc && (
-          <div className="image-lightbox" role="dialog" aria-label="图片预览" onClick={() => setLightboxSrc('')}>
-            <button type="button" className="image-lightbox-close" aria-label="关闭图片预览" onClick={() => setLightboxSrc('')}>
+          <div className="image-lightbox" role="dialog" aria-label={tr('msg.imagePreview')} onClick={() => setLightboxSrc('')}>
+            <button type="button" className="image-lightbox-close" aria-label={tr('msg.imagePreviewClose')} onClick={() => setLightboxSrc('')}>
               ×
             </button>
-            <img src={lightboxSrc} alt="放大预览" onClick={(e) => e.stopPropagation()} />
+            <img src={lightboxSrc} alt={tr('msg.imagePreview')} onClick={(e) => e.stopPropagation()} />
           </div>
         )}
 
