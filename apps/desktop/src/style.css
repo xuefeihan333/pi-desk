@@ -906,7 +906,7 @@ header button, header input, header form {
 .messages {
   width: min(100%, 768px);
   margin: 0 auto;
-  padding: 24px 8px 64px;
+  padding: 24px 8px 44px;
 }
 .message {
   min-width: 0;
@@ -1156,7 +1156,7 @@ header button, header input, header form {
 
 /* Step Checklist Card (bordered rounded task card) */
 .step-checklist-card {
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -1225,7 +1225,7 @@ header button, header input, header form {
 .process-group.quiet-process {
   width: 100%;
   max-width: 100%;
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   overflow: visible;
   border: 0;
   border-radius: 0;
@@ -1263,7 +1263,7 @@ header button, header input, header form {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   color: var(--muted);
   font-size: 12.5px;
   font-weight: 500;
