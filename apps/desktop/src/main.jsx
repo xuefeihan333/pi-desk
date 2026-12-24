@@ -17,6 +17,8 @@ import { CommandPalette } from './components/CommandPalette.jsx';
 import { CountdownStatus } from './components/CountdownStatus.jsx';
 import { UiDialog } from './components/UiDialog.jsx';
 import { BranchIcon, CloseIcon, EditIcon, PlusIcon, SettingsIcon, SidebarIcon, SparkleIcon } from './components/Icons.jsx';
+import { normalizeLang, t as translate } from './i18n.mjs';
+import { I18nProvider } from './i18n-context.jsx';
 import './style.css';
 
 const api = window.harbor;
@@ -94,6 +96,14 @@ function App() {
       return 'system';
     }
   });
+  const [lang, setLang] = useState(() => {
+    try {
+      return normalizeLang(localStorage.getItem('pi-lang'));
+    } catch {
+      return 'zh';
+    }
+  });
+  const tr = (key, vars) => translate(lang, key, vars);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       return localStorage.getItem('pi-sidebar-collapsed') === '1';
@@ -325,12 +335,22 @@ function App() {
       const next = await invoke('navigate_tree', { sessionKey: activeKeyRef.current, entryId, summarize });
       if (next) apply(next);
       await loadBranchTree();
-      pushToast(summarize ? '已总结并切换分支' : '已切换至所选分支节点', 'ok');
+      pushToast(tr(summarize ? 'toast.branchSummarized' : 'toast.branchSwitched'), 'ok');
     });
   }
   function cycleTheme() {
     const next = paletteTheme === 'dark' ? 'light' : paletteTheme === 'light' ? 'system' : 'dark';
     setPaletteTheme(next);
+  }
+  function changeLang(next) {
+    const normalized = normalizeLang(next);
+    setLang(normalized);
+    try {
+      localStorage.setItem('pi-lang', normalized);
+    } catch {}
+  }
+  function toggleLang() {
+    changeLang(lang === 'en' ? 'zh' : 'en');
   }
   function toggleSidebar() {
     setSidebarCollapsed((value) => {
@@ -396,6 +416,10 @@ function App() {
     } catch {}
     void api.invoke('set_theme', { theme: paletteTheme }).catch(() => {});
   }, [paletteTheme]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+  }, [lang]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -809,8 +833,8 @@ function App() {
         const res = await cmd('compact');
         const next = await invoke('snapshot', { sessionKey: activeKeyRef.current, refreshMessages: true });
         if (next) apply(next);
-        if (res?.cancelled || res?.skipped) pushToast('内容太短，无需压缩');
-        else pushToast('上下文已压缩', 'ok');
+        if (res?.cancelled || res?.skipped) pushToast(tr('toast.compactSkipped'));
+        else pushToast(tr('toast.compacted'), 'ok');
       });
     } finally {
       setCompacting({ active: false, startedAt: 0 });
@@ -824,7 +848,7 @@ function App() {
       const next = await invoke('snapshot', { sessionKey: activeKeyRef.current, refreshMessages: true });
       if (next) apply(next);
       await loadLists({ forceSessions: true });
-      pushToast('已克隆会话', 'ok');
+      pushToast(tr('toast.cloned'), 'ok');
     });
   }
 
@@ -836,7 +860,7 @@ function App() {
       const next = await invoke('snapshot', { sessionKey: activeKeyRef.current, refreshMessages: true });
       if (next) apply(next);
       await loadLists({ forceSessions: true });
-      pushToast('已从此处创建分支会话', 'ok');
+      pushToast(tr('toast.forked'), 'ok');
     });
   }
 
@@ -1030,7 +1054,7 @@ function App() {
   }, [filter, sessionItems, sessionView]);
 
   const currentSession = sessionItems.find((s) => s.path === current?.sessionFile || s.sessionKey === activeKey);
-  const conversationTitle = current?.sessionName || currentSession?.name || currentSession?.firstMessage || '新对话';
+  const conversationTitle = current?.sessionName || currentSession?.name || currentSession?.firstMessage || tr('sidebar.newTitle');
 
   function beginRename(initialTitle = conversationTitle) {
     if (working || busy || !snapshot?.state?.sessionFile) return;
@@ -1052,7 +1076,7 @@ function App() {
       await loadSessions(activeKeyRef.current, { force: true });
       setRenaming(false);
       setRenameDraft('');
-      pushToast('已重命名对话', 'ok');
+      pushToast(tr('toast.renamed'), 'ok');
       focusComposer();
     });
   }
@@ -1068,7 +1092,7 @@ function App() {
         await loadSessions(key, { force: true });
         setRenaming(false);
         setRenameDraft('');
-        pushToast(`已重命名：${res.name}`, 'ok');
+        pushToast(tr('toast.aiRenamed', { name: res.name }), 'ok');
       }
     } catch {
       // Fallback error banner already shown by invoke()
@@ -1104,6 +1128,7 @@ function App() {
     else if (action.id === 'settings') openSettings();
     else if (action.id === 'commands') toggleSkills();
     else if (action.id === 'theme') cycleTheme();
+    else if (action.id === 'lang') toggleLang();
     else if (action.id === 'workspace') {
       void run(async () => {
         const s = await invoke('choose_workspace');
@@ -1116,7 +1141,7 @@ function App() {
     else if (action.id === 'export') {
       void run(async () => {
         const out = await invoke('export', { sessionKey: activeKeyRef.current });
-        if (out) pushToast('已导出会话', 'ok');
+        if (out) pushToast(tr('toast.exported'), 'ok');
       });
     } else if (action.id === 'handoff') void run(() => invoke('open_cli', { sessionKey: activeKeyRef.current, resume: true }));
     else if (action.id.startsWith('model:')) void selectModel(action.payload.provider, action.payload.modelId);
@@ -1263,7 +1288,8 @@ function App() {
   const inspectorOpen = settings || pluginsOpen || skills || treeOpen;
 
   return (
-    <div className={`shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <I18nProvider lang={lang} setLang={changeLang}>
+      <div className={`shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <Sidebar
         snapshot={snapshot}
         activeKey={activeKey}
@@ -1309,8 +1335,8 @@ function App() {
                 <button
                   type="button"
                   className="icon-btn"
-                  aria-label="展开侧边栏"
-                  title="展开侧边栏 · Ctrl+B"
+                  aria-label={tr('sidebar.expand')}
+                  title={`${tr('sidebar.expand')} · Ctrl+B`}
                   onClick={toggleSidebar}
                 >
                   <SidebarIcon size={15} />
@@ -1318,8 +1344,8 @@ function App() {
                 <button
                   type="button"
                   className="icon-btn"
-                  aria-label="新建对话"
-                  title="新建对话 · Ctrl+N"
+                  aria-label={tr('sidebar.newChat')}
+                  title={`${tr('sidebar.newChat')} · Ctrl+N`}
                   onClick={() => void newThread()}
                 >
                   <PlusIcon size={15} />
@@ -1331,7 +1357,7 @@ function App() {
                 <input
                   autoFocus
                   maxLength={120}
-                  aria-label="会话名称"
+                  aria-label={tr('header.sessionNameLabel')}
                   value={renameDraft}
                   onChange={(e) => setRenameDraft(e.target.value)}
                   onKeyDown={(e) => {
@@ -1341,23 +1367,23 @@ function App() {
                     }
                   }}
                 />
-                <button type="submit" aria-label="保存会话名称" title="保存 · Enter" disabled={!renameDraft.trim() || working}>
+                <button type="submit" aria-label={tr('header.saveName')} title={`${tr('common.save')} · Enter`} disabled={!renameDraft.trim() || working}>
                   ✓
                 </button>
-                <button type="button" aria-label="取消重命名" title="取消 · Esc" onClick={cancelRename}>
+                <button type="button" aria-label={tr('header.cancelRename')} title={`${tr('common.cancel')} · Esc`} onClick={cancelRename}>
                   ×
                 </button>
               </form>
             ) : (
               <div className="conversation-title">
-                <h1 title="双击重命名会话" onDoubleClick={() => beginRename()}>
+                <h1 title={tr('header.renameDoubleClick')} onDoubleClick={() => beginRename()}>
                   {conversationTitle}
                 </h1>
                 <button
                   type="button"
                   className="rename-session"
-                  aria-label="重命名会话"
-                  title="手动重命名"
+                  aria-label={tr('header.rename')}
+                  title={tr('header.rename')}
                   disabled={busy || working || !current?.sessionFile}
                   onClick={() => beginRename()}
                 >
@@ -1367,13 +1393,13 @@ function App() {
                   <button
                     type="button"
                     className="auto-rename-btn"
-                    aria-label="一键重命名"
-                    title="根据对话内容 AI 生成标题"
+                    aria-label={tr('header.autoRename')}
+                    title={tr('header.autoRenameTitle')}
                     disabled={autoRenaming || working || !current?.sessionFile || status !== 'connected'}
                     onClick={() => void autoRenameSession()}
                   >
                     <SparkleIcon size={12} />
-                    <span className="auto-rename-label">{autoRenaming ? '命名中…' : '一键重命名'}</span>
+                    <span className="auto-rename-label">{autoRenaming ? tr('header.autoRenaming') : tr('header.autoRename')}</span>
                   </button>
                 )}
               </div>
@@ -1384,9 +1410,9 @@ function App() {
               <button
                 type="button"
                 className={`icon-btn branch-toggle-btn ${treeOpen ? 'active' : ''}`}
-                aria-label="分支树"
+                aria-label={tr('header.branchTree')}
                 aria-pressed={treeOpen}
-                title="查看并切换当前会话分支"
+                title={tr('header.branchTreeTitle')}
                 onClick={toggleTree}
               >
                 <BranchIcon size={14} />
@@ -1395,16 +1421,16 @@ function App() {
             <button
               className="process-toggle"
               aria-pressed={processOpen}
-              title="同时控制思考、工具调用、工具结果和实时执行详情 · Ctrl+O"
+              title={tr('header.processToggleTitle')}
               onClick={() => setProcessOpen(!processOpen)}
             >
-              {processOpen ? '收起全部过程' : '展开全部过程'}
+              {processOpen ? tr('header.collapseAll') : tr('header.expandAll')}
             </button>
             <button
               type="button"
               className="icon-btn header-settings-btn"
-              aria-label="模型和思考设置"
-              title="PI 设置 · Ctrl+,"
+              aria-label={tr('header.settingsLabel')}
+              title={tr('header.settingsTitle')}
               onClick={toggleSettings}
             >
               <SettingsIcon size={15} />
@@ -1417,11 +1443,11 @@ function App() {
           <div className="cli-follow-banner" role="status">
             <span className="cli-follow-dot" aria-hidden="true" />
             <span>
-              正在实时跟随 CLI 对话（自动刷新）
-              {cliSyncAt ? ` · 最近同步 ${new Date(cliSyncAt).toLocaleTimeString('zh-CN', { hour12: false })}` : ''}
+              {tr('banner.cliFollow')}
+              {cliSyncAt ? tr('banner.cliFollowSync', { time: new Date(cliSyncAt).toLocaleTimeString(lang === 'en' ? 'en-US' : 'zh-CN', { hour12: false }) }) : ''}
             </span>
             <button type="button" onClick={() => void reconnect()}>
-              接回桌面端
+              {tr('banner.cliReconnect')}
             </button>
           </div>
         )}
@@ -1429,21 +1455,21 @@ function App() {
         {untestedNotice && (
           <div className="untested-banner" role="status">
             <span>{untestedNotice.message}</span>
-            <button type="button" onClick={dismissUntestedNotice} aria-label="关闭版本提示">
-              知道了
+            <button type="button" onClick={dismissUntestedNotice} aria-label={tr('banner.gotIt')}>
+              {tr('banner.gotIt')}
             </button>
           </div>
         )}
 
         {pendingResume && !busy && status === 'connected' && (
           <div className="resume-banner" role="status">
-            <span>上次任务因连接中断或重启而暂停，未自动重新执行。</span>
+            <span>{tr('banner.resumePrompt')}</span>
             <div className="resume-banner-actions">
               <button type="button" className="resume-primary" onClick={() => void resumeInterruptedTask()}>
-                继续任务
+                {tr('banner.resumeAction')}
               </button>
               <button type="button" onClick={() => void dismissPendingResume()}>
-                忽略
+                {tr('common.ignore')}
               </button>
             </div>
           </div>
@@ -1453,14 +1479,14 @@ function App() {
           <div className="error" role="alert">
             <span>{error}</span>
             <button onClick={() => (retrySession ? void switchSession(retrySession) : void reconnect())}>
-              {retrySession ? '重试打开' : snapshot ? '重新连接' : '重试启动'}
+              {retrySession ? tr('banner.retryOpen') : snapshot ? tr('banner.reconnect') : tr('banner.retryStart')}
             </button>
             <button
               onClick={() => {
                 setRetrySession('');
                 setError('');
               }}
-              aria-label="关闭错误"
+              aria-label={tr('banner.closeError')}
             >
               ×
             </button>
@@ -1470,13 +1496,13 @@ function App() {
         <div className={`main-body ${inspectorOpen ? 'inspector-open' : ''}`}>
           <div className="conversation-pane">
             {threadSearchOpen && (
-              <div className="thread-search-bar" role="search" aria-label="对话内搜索">
+              <div className="thread-search-bar" role="search" aria-label={tr('thread.searchLabel')}>
                 <input
                   ref={threadSearchRef}
                   type="search"
                   value={threadSearch}
                   onChange={(e) => setThreadSearch(e.target.value)}
-                  placeholder="在当前对话中搜索…"
+                  placeholder={tr('thread.searchPlaceholder')}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && threadMatches.length) {
                       e.preventDefault();
@@ -1490,11 +1516,11 @@ function App() {
                   }}
                 />
                 <span className="thread-search-count">
-                  {threadSearch.trim() ? (threadMatches.length ? `${(threadMatchIndex % threadMatches.length) + 1} / ${threadMatches.length}` : '0 项') : ''}
+                  {threadSearch.trim() ? (threadMatches.length ? `${(threadMatchIndex % threadMatches.length) + 1} / ${threadMatches.length}` : tr('thread.searchZero')) : ''}
                 </span>
                 <button
                   type="button"
-                  aria-label="上一条匹配"
+                  aria-label={tr('thread.searchPrev')}
                   disabled={!threadMatches.length}
                   onClick={() => setThreadMatchIndex((i) => (i - 1 + threadMatches.length) % threadMatches.length)}
                 >
@@ -1502,7 +1528,7 @@ function App() {
                 </button>
                 <button
                   type="button"
-                  aria-label="下一条匹配"
+                  aria-label={tr('thread.searchNext')}
                   disabled={!threadMatches.length}
                   onClick={() => setThreadMatchIndex((i) => (i + 1) % threadMatches.length)}
                 >
@@ -1510,7 +1536,7 @@ function App() {
                 </button>
               <button
                   type="button"
-                  aria-label="关闭对话搜索"
+                  aria-label={tr('thread.searchClose')}
                   onClick={() => {
                     setThreadSearchOpen(false);
                     setThreadSearch('');
@@ -1529,19 +1555,19 @@ function App() {
                 (!messages.length && !partial && !isTurnLive ? 'empty' : '') +
                 (settings ? ' settings-open' : '')
               }
-              aria-label="对话"
+              aria-label={tr('sidebar.conversations')}
               aria-busy={switching}
             >
               {!messages.length && !partial && !isTurnLive && (
                 <div className="welcome">
                   <div className="mark">π</div>
-                  <h2>这次想完成什么？</h2>
-                  <p title={snapshot?.cwd || undefined}>{formatShortWorkspace(snapshot?.cwd)}</p>
-                  <div className="starter-chips" aria-label="快捷开场">
+                  <h2>{tr('welcome.title')}</h2>
+                  <p title={snapshot?.cwd || undefined}>{formatShortWorkspace(snapshot?.cwd, 2, lang)}</p>
+                  <div className="starter-chips" aria-label="Starters">
                     {[
-                      ['梳理项目结构', '帮我先快速梳理当前工作区的核心目录、技术栈和启动方式。'],
-                      ['排查并修复问题', '帮我排查最近遇到的报错或异常，先定位根因再给出最小改动方案。'],
-                      ['审阅近期改动', '帮我检查当前目录最近的改动，指出潜在风险并给出优化建议。'],
+                      [tr('starter.1.label'), tr('starter.1.prompt')],
+                      [tr('starter.2.label'), tr('starter.2.prompt')],
+                      [tr('starter.3.label'), tr('starter.3.prompt')],
                     ].map(([label, prompt]) => (
                       <button
                         key={label}
@@ -1562,7 +1588,7 @@ function App() {
               <div className="messages">
                 {switching && (
                   <div className="switch-progress" role="status">
-                    正在切换对话…
+                    {tr('thread.switching')}
                   </div>
                 )}
                 {settledTranscript.map(({ message, toolResults, steps, totalDurationMs }, index) => (
@@ -1600,7 +1626,7 @@ function App() {
 
             {!atBottom && (messages.length > 0 || partial) && (
               <button type="button" className="jump-bottom" onClick={scrollToBottom}>
-                {busy || partial ? '↓ 新消息' : '↓ 回到底部'}
+                {busy || partial ? tr('thread.jumpNew') : tr('thread.jumpBottom')}
               </button>
             )}
 
@@ -1697,14 +1723,14 @@ function App() {
                 const res = await invoke('get_diagnostics_summary');
                 if (res?.summary) {
                   await navigator.clipboard?.writeText(res.summary);
-                  pushToast('已复制诊断信息', 'ok');
+                  pushToast(tr('toast.diagnosticsCopied'), 'ok');
                 }
               })
             }
             onExport={() =>
               run(async () => {
                 const out = await invoke('export', { sessionKey: activeKeyRef.current });
-                if (out) pushToast('已导出会话', 'ok');
+                if (out) pushToast(tr('toast.exported'), 'ok');
               })
             }
             onCompact={() => void compactContext()}
@@ -1775,6 +1801,7 @@ function App() {
         />
       )}
     </div>
+    </I18nProvider>
   );
 }
 

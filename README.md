@@ -17,6 +17,8 @@ PI Desk runs your installed `pi` CLI over its official RPC mode and keeps Pi in 
 - **AI session naming** — Generates concise session titles using your configured Pi model via headless `pi -p --no-session --no-tools`.
 - **Capability-based Pi 1.x compatibility** — Accepts Pi `1.x` (`>= 1.7.0`) after verifying the live RPC handshake instead of nagging on newer minor releases.
 - **Local diagnostics** — Rolling secret-redacted logs under `%APPDATA%\Pi\logs\pi-desktop.log` with quick **Open log folder** and **Copy diagnostics** buttons in Settings.
+- **Bilingual UI (中文 / English)** — Switch the desktop UI language instantly from **Settings → Appearance & Language** or the command palette (`Ctrl+K`).
+- **Companion `/desk` CLI extension** — Included under [`cli-extension/`](./cli-extension) so Pi CLI users can launch the current session in PI Desk with `/desk` (and list it on `pi.dev/packages` via npm).
 - **Power-user essentials** — Command palette (`Ctrl+K`), in-thread search with keyword highlighting (`Ctrl+F`), slash command grouping, image paste/drop, file-path drag-and-drop, and CLI handoff with live file follow.
 
 <p align="center">
@@ -53,10 +55,22 @@ The unpacked app is written to `release\win-unpacked\`.
 - Never auto-resumes interrupted tasks with an automatic prompt after reconnect or restart — asks for confirmation first.
 - Pi owns your API credentials, models, and session `.jsonl` files. PI Desk only stores UI preferences and redacted diagnostics logs in your OS app-data directory.
 
+## CLI Extension (`/desk`) & Pi Community Package
+
+Because `pi.dev/packages` only indexes npm Pi packages (extensions, skills, prompts, themes), this repository also includes a zero-dependency companion extension at [`cli-extension/`](./cli-extension):
+
+- Install (once published to npm): `pi install npm:pi-desk`
+- Usage: set `PI_DESK_PATH` (or place `PI Desk.exe` in `%LOCALAPPDATA%\Programs\PI Desk\`) and run `/desk` inside any Pi CLI session to open it in PI Desk via `--session <path>`.
+- Publish to npm (automatically indexed on `pi.dev/packages`):
+  ```powershell
+  cd cli-extension
+  npm login
+  npm publish
+  ```
+
 ## Current Limitations
 
 - Windows only (unpacked `dir` build; no installer or auto-updater yet).
-- Desktop UI is currently Chinese-only.
 - Extensions that draw interactive terminal-only TUIs still need the CLI (use **Handoff to CLI** in Settings).
 
 ## Credits & License

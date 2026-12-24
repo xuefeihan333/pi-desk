@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
+import { useI18n } from '../i18n-context.jsx';
 
 /**
  * Isolated countdown badge: only ticks every second while a retry countdown
  * is active, preventing root App re-renders during normal idle/streaming use.
  */
 export function CountdownStatus({ status, busy, retryAt }) {
+  const { tr } = useI18n();
   const [now, setNow] = useState(() => Date.now());
   const activeCountdown = retryAt > now;
 
@@ -20,16 +22,18 @@ export function CountdownStatus({ status, busy, retryAt }) {
   }, [retryAt]);
 
   const statusText = activeCountdown
-    ? `${Math.ceil((retryAt - now) / 1000)} 秒后${status === 'reconnecting' ? '重连' : '恢复任务'}`
+    ? tr(status === 'reconnecting' ? 'status.retryReconnect' : 'status.retryResume', {
+        sec: Math.ceil((retryAt - now) / 1000),
+      })
     : status === 'connected'
       ? busy
-        ? '正在处理'
-        : 'CLI 已连接'
+        ? tr('status.busy')
+        : tr('status.connected')
       : status === 'connecting'
-        ? '正在启动本地 CLI'
+        ? tr('status.connecting')
         : status === 'reconnecting'
-          ? '正在恢复连接'
-          : 'CLI 未连接';
+          ? tr('status.reconnecting')
+          : tr('status.offline');
 
   const quietConnected = status === 'connected' && !busy && !activeCountdown;
 
@@ -38,8 +42,8 @@ export function CountdownStatus({ status, busy, retryAt }) {
       <span
         role="status"
         className="state connected quiet-dot"
-        aria-label="CLI 已连接"
-        title="CLI 已连接"
+        aria-label={tr('status.connected')}
+        title={tr('status.connected')}
       >
         <span className="status-dot" aria-hidden="true" />
       </span>

@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { MarkdownContent } from './MarkdownContent.jsx';
+import { useI18n } from '../i18n-context.jsx';
 import {
   classifyTool,
   describeActivityRow,
@@ -21,7 +22,7 @@ export const imagesOf = (message) =>
     ? message.content.filter((part) => part?.type === 'image' && (part.data || part.url))
     : [];
 
-function summarizeStepsHeadline(steps, { streaming = false, activeTools = null, hasText = false, hasThought = false } = {}) {
+function summarizeStepsHeadline(steps, { streaming = false, activeTools = null, hasText = false, hasThought = false, lang = 'zh', tr } = {}) {
   const thoughtCount = steps.filter((s) => s.kind === 'thought').length;
   const toolSteps = steps.filter((s) => s.kind === 'tool');
   const errorCount = toolSteps.filter((s) => s.isError).length;
@@ -31,18 +32,18 @@ function summarizeStepsHeadline(steps, { streaming = false, activeTools = null, 
       ? Object.values(activeTools).find((item) => item.type !== 'tool_execution_end' && String(item.toolName || '').toLowerCase() !== 'plan_steps')
       : null;
     if (runningTool) {
-      const desc = describeActivityRow(runningTool.toolName, runningTool.args);
+      const desc = describeActivityRow(runningTool.toolName, runningTool.args, lang);
       return {
-        headline: `正在${desc.verb} ${desc.target}`.trim(),
+        headline: tr('msg.verbLive', { verb: desc.verb, target: desc.target }).trim(),
         toolCount: toolSteps.length,
         errorCount,
       };
     }
     if (!hasText && hasThought) {
-      return { headline: '正在思考', toolCount: toolSteps.length, errorCount };
+      return { headline: tr('msg.thinkingNow'), toolCount: toolSteps.length, errorCount };
     }
     if (!hasText) {
-      return { headline: '正在生成', toolCount: toolSteps.length, errorCount };
+      return { headline: tr('msg.generatingNow'), toolCount: toolSteps.length, errorCount };
     }
   }
 
@@ -57,19 +58,19 @@ function summarizeStepsHeadline(steps, { streaming = false, activeTools = null, 
   }
 
   const parts = [];
-  if (thoughtCount > 0) parts.push('已思考');
+  if (thoughtCount > 0) parts.push(tr('msg.thoughtDone'));
   const toolPhrases = [];
-  if (buckets.read) toolPhrases.push(`读取 ${buckets.read} 项`);
-  if (buckets.search) toolPhrases.push(`搜索 ${buckets.search} 次`);
-  if (buckets.edit) toolPhrases.push(`修改 ${buckets.edit} 处`);
-  if (buckets.run) toolPhrases.push(`执行 ${buckets.run} 条命令`);
-  if (buckets.other) toolPhrases.push(`调用 ${buckets.other} 项工具`);
+  if (buckets.read) toolPhrases.push(tr('msg.actionRead', { count: buckets.read }));
+  if (buckets.search) toolPhrases.push(tr('msg.actionSearch', { count: buckets.search }));
+  if (buckets.edit) toolPhrases.push(tr('msg.actionEdit', { count: buckets.edit }));
+  if (buckets.run) toolPhrases.push(tr('msg.actionRun', { count: buckets.run }));
+  if (buckets.other) toolPhrases.push(tr('msg.actionOther', { count: buckets.other }));
 
-  if (toolPhrases.length) parts.push(toolPhrases.join('、'));
-  else if (toolSteps.length) parts.push(`调用 ${toolSteps.length} 项工具`);
+  if (toolPhrases.length) parts.push(toolPhrases.join(lang === 'en' ? ', ' : '、'));
+  else if (toolSteps.length) parts.push(tr('msg.actionOther', { count: toolSteps.length }));
 
   return {
-    headline: parts.join(' · ') || '执行过程',
+    headline: parts.join(' · ') || tr('msg.process'),
     toolCount: toolSteps.length,
     errorCount,
   };
@@ -213,9 +214,10 @@ function StepStatusIcon({ status }) {
 }
 
 function StepChecklistCard({ steps }) {
+  const { tr } = useI18n();
   if (!steps?.length) return null;
   return (
-    <div className="step-checklist-card" role="list" aria-label="任务步骤">
+    <div className="step-checklist-card" role="list" aria-label={tr('msg.stepListLabel')}>
       {steps.map((step, index) => (
         <div key={`${index}-${step.title}`} className={`step-checklist-item status-${step.status}`} role="listitem">
           <StepStatusIcon status={step.status} />
@@ -227,18 +229,19 @@ function StepChecklistCard({ steps }) {
 }
 
 function StepRow({ step, defaultOpen }) {
+  const { lang, tr } = useI18n();
   if (step.kind === 'thought') {
     const charCount = step.text.length;
     const preview = step.text.replace(/\s+/g, ' ').slice(0, 64);
     return (
       <details className="tool-row thought-row" open={defaultOpen}>
         <summary>
-          <span className="activity-verb">思考</span>
+          <span className="activity-verb">{tr('msg.thought')}</span>
           <span className="activity-target thought-preview">
             {preview}
             {step.text.length > 64 ? '…' : ''}
           </span>
-          <span className="tool-meta">{charCount} 字</span>
+          <span className="tool-meta">{tr('msg.chars', { count: charCount })}</span>
         </summary>
         <div className="tool-detail">
           <pre>{step.text}</pre>
@@ -252,7 +255,7 @@ function StepRow({ step, defaultOpen }) {
     return (
       <details className="tool-row note-row" open={defaultOpen}>
         <summary>
-          <span className="activity-verb">说明</span>
+          <span className="activity-verb">{tr('msg.note')}</span>
           <span className="activity-target">
             {preview}
             {step.text.length > 64 ? '…' : ''}
@@ -265,14 +268,14 @@ function StepRow({ step, defaultOpen }) {
     );
   }
 
-  const desc = describeActivityRow(step.name, step.args);
-  const meta = classifyTool(step.name);
+  const desc = describeActivityRow(step.name, step.args, lang);
+  const meta = classifyTool(step.name, lang);
   const tone = step.isError ? 'failed' : step.running ? 'running' : 'done';
   const badgeClass = desc.extBadge ? `ext-badge ext-${desc.extBadge.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}` : '';
 
   return (
     <details className={`tool-row activity-row ${tone}`} open={defaultOpen || step.isError}>
-      <summary title={desc.fullPath || summarizeToolCall(step.name, step.args)}>
+      <summary title={desc.fullPath || summarizeToolCall(step.name, step.args, lang)}>
         <span className="activity-verb">{desc.verb}</span>
         {desc.extBadge && <span className={badgeClass}>{desc.extBadge}</span>}
         <span className="activity-target">{desc.target}</span>
@@ -283,14 +286,14 @@ function StepRow({ step, defaultOpen }) {
             <span className="diff-del">-{desc.diff.removed}</span>
           </span>
         )}
-        {step.running && <span className="tool-status running">运行中</span>}
-        {step.isError && <span className="tool-status failed">失败</span>}
+        {step.running && <span className="tool-status running">{tr('msg.running')}</span>}
+        {step.isError && <span className="tool-status failed">{tr('msg.failed')}</span>}
       </summary>
       <div className="tool-detail">
         {step.args !== undefined && (
           <div className="tool-detail-block">
             <h4>
-              参数 · {step.name}
+              {tr('msg.params')} · {step.name}
               <span className="detail-source">{meta.label}</span>
             </h4>
             <pre>{typeof step.args === 'string' ? step.args : JSON.stringify(step.args, null, 2)}</pre>
@@ -298,7 +301,7 @@ function StepRow({ step, defaultOpen }) {
         )}
         {step.resultText && (
           <div className={`tool-detail-block ${step.isError ? 'failed' : ''}`}>
-            <h4>{step.isError ? '执行失败' : '执行结果'}</h4>
+            <h4>{step.isError ? tr('msg.execFailed') : tr('msg.execResult')}</h4>
             <pre>{step.resultText}</pre>
           </div>
         )}
@@ -308,19 +311,20 @@ function StepRow({ step, defaultOpen }) {
 }
 
 export const LiveToolsGroup = memo(function LiveToolsGroup({ tools, processOpen }) {
+  const { lang, tr } = useI18n();
   const entries = Object.entries(tools || {});
   if (!entries.length) return null;
 
   const running = entries.find(([, tool]) => tool.type !== 'tool_execution_end');
   const failedCount = entries.filter(([, tool]) => tool.isError).length;
-  const activeSummary = running ? summarizeToolCall(running[1].toolName, running[1].args) : '';
-  const headline = running ? `${activeSummary} · 共 ${entries.length} 项` : `本轮已执行 ${entries.length} 项工具`;
+  const activeSummary = running ? summarizeToolCall(running[1].toolName, running[1].args, lang) : '';
+  const headline = running ? `${activeSummary} · ${entries.length}` : tr('msg.actionOther', { count: entries.length });
 
   return (
     <details className="process-group live-process" open={processOpen}>
       <summary>
         <span className="process-headline">{headline}</span>
-        {failedCount > 0 && <span className="process-error-badge">{failedCount} 项失败</span>}
+        {failedCount > 0 && <span className="process-error-badge">{tr('msg.failedCount', { count: failedCount })}</span>}
         <svg className="process-chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M6 4.5 9.5 8 6 11.5" />
         </svg>
@@ -427,6 +431,7 @@ export const Message = memo(function Message({
   onQuote,
   onFork,
 }) {
+  const { lang, tr } = useI18n();
   const [copied, setCopied] = useState(false);
   const [groupOpen, setGroupOpen] = useState(processOpen);
   const [lightboxSrc, setLightboxSrc] = useState('');
@@ -463,8 +468,8 @@ export const Message = memo(function Message({
     return (
       <details className="process-group process-result" open={processOpen}>
         <summary>
-          <span className="process-headline">{m.toolName ? `${classifyTool(m.toolName).label} · ${m.toolName}` : '工具结果'}</span>
-          <span className="process-state">{m.isError ? '执行失败' : '执行完成'}</span>
+          <span className="process-headline">{m.toolName ? `${classifyTool(m.toolName, lang).label} · ${m.toolName}` : tr('msg.execResult')}</span>
+          <span className="process-state">{m.isError ? tr('msg.execFailed') : tr('msg.execResult')}</span>
         </summary>
         <pre>{text}</pre>
       </details>
@@ -507,6 +512,8 @@ export const Message = memo(function Message({
         activeTools,
         hasText: Boolean(text),
         hasThought: Boolean(streamingThought),
+        lang,
+        tr,
       })
     : { headline: '', errorCount: 0 };
 
@@ -549,7 +556,7 @@ export const Message = memo(function Message({
                 <button
                   type="button"
                   className="process-error-badge"
-                  title="点击展开并定位到失败步骤"
+                  title={tr('msg.failedBadgeTitle')}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -563,7 +570,7 @@ export const Message = memo(function Message({
                     });
                   }}
                 >
-                  {errorCount} 项失败
+                  {tr('msg.failedCount', { count: errorCount })}
                 </button>
               )}
               <svg
@@ -592,7 +599,7 @@ export const Message = memo(function Message({
           !isUser &&
           !text && (
             <div className="process-live-line" role="status">
-              <span className="process-headline is-live">{headline || '正在生成'}</span>
+              <span className="process-headline is-live">{headline || tr('msg.generatingNow')}</span>
               <ElapsedTimer startedAt={turnStartedAt} active />
             </div>
           )
@@ -647,25 +654,25 @@ export const Message = memo(function Message({
                   </>
                 )}
               </svg>
-              {copied ? '已复制' : '复制'}
+              {copied ? tr('common.copied') : tr('common.copy')}
             </button>
             {onQuote && (
               <button type="button" className="copy" onClick={handleQuote}>
                 <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M6.5 6H4a1.5 1.5 0 0 0-1.5 1.5v2A1.5 1.5 0 0 0 4 11h1.5v1.5M12.5 6H10a1.5 1.5 0 0 0-1.5 1.5v2A1.5 1.5 0 0 0 10 11h1.5v1.5" />
                 </svg>
-                引用
+                {tr('msg.quote')}
               </button>
             )}
             {onFork && isUser && m.id && (
-              <button type="button" className="copy" onClick={() => onFork(m.id)} title="从这条消息创建新的分支会话">
+              <button type="button" className="copy" onClick={() => onFork(m.id)} title={tr('msg.forkTitle')}>
                 <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <circle cx="4.5" cy="3.5" r="1.5" />
                   <circle cx="11.5" cy="3.5" r="1.5" />
                   <circle cx="8" cy="12.5" r="1.5" />
                   <path d="M4.5 5v1.5A2 2 0 0 0 6.5 8.5h3a2 2 0 0 0 2-2V5M8 8.5V11" />
                 </svg>
-                从此处分支
+                {tr('msg.fork')}
               </button>
             )}
           </div>

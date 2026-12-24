@@ -1,5 +1,6 @@
 import React from 'react';
 import { classifyTool, thinkingLabel } from '../process-display.mjs';
+import { useI18n } from '../i18n-context.jsx';
 
 export function InspectorPanels({
   settings,
@@ -42,27 +43,29 @@ export function InspectorPanels({
   onTogglePlugins,
   onPickCommand,
 }) {
+  const { lang, setLang, tr } = useI18n();
   if (!settings && !pluginsOpen && !skills && !treeOpen) return null;
   const recentWorkspaces = (snapshot?.recentWorkspaces || []).filter(Boolean);
+  const timeLocale = lang === 'en' ? 'en-US' : 'zh-CN';
 
   return (
     <>
       {settings && (
-        <section className="settings inspector-panel" aria-label="设置">
+        <section className="settings inspector-panel" aria-label={tr('settings.title')}>
           <div className="settings-title">
-            <h2>PI 设置</h2>
-            <button onClick={onCloseSettings} aria-label="关闭设置">
+            <h2>{tr('settings.title')}</h2>
+            <button onClick={onCloseSettings} aria-label={tr('settings.close')}>
               ×
             </button>
           </div>
 
           <div className="settings-group">
-            <div className="settings-group-title">模型与推理</div>
+            <div className="settings-group-title">{tr('settings.groupModel')}</div>
             <div className="config-row">
               <label>
-                模型
+                {tr('settings.model')}
                 <select
-                  aria-label="模型"
+                  aria-label={tr('settings.model')}
                   disabled={busy || working}
                   value={current?.model ? JSON.stringify([current.model.provider, current.model.id]) : ''}
                   onChange={(e) => {
@@ -71,7 +74,7 @@ export function InspectorPanels({
                   }}
                 >
                   <option value="" disabled>
-                    选择模型
+                    {tr('composer.modelLabel')}
                   </option>
                   {models.map((m) => (
                     <option key={`${m.provider}/${m.id}`} value={JSON.stringify([m.provider, m.id])}>
@@ -81,16 +84,16 @@ export function InspectorPanels({
                 </select>
               </label>
               <label>
-                思考深度
+                {tr('settings.thinking')}
                 <select
-                  aria-label="思考深度"
+                  aria-label={tr('settings.thinking')}
                   disabled={busy || working}
                   value={current?.thinkingLevel || 'off'}
                   onChange={(e) => onSelectThinkingLevel(e.target.value)}
                 >
                   {levels.map((level) => (
                     <option key={level} value={level}>
-                      {thinkingLabel(level)}（{level}）
+                      {thinkingLabel(level, lang)} ({level})
                     </option>
                   ))}
                 </select>
@@ -99,25 +102,25 @@ export function InspectorPanels({
           </div>
 
           <div className="settings-group">
-            <div className="settings-group-title">工作区与环境</div>
+            <div className="settings-group-title">{tr('settings.groupEnv')}</div>
             <dl>
-              <dt>工作目录</dt>
+              <dt>{tr('settings.cwd')}</dt>
               <dd>{snapshot?.cwd}</dd>
-              <dt>配置目录</dt>
+              <dt>{tr('settings.agentDir')}</dt>
               <dd>{snapshot?.agentDir}</dd>
-              <dt>CLI 版本</dt>
+              <dt>{tr('settings.cliVersion')}</dt>
               <dd className="cli-version-row" title={snapshot?.compatibility?.message || undefined}>
                 <span>{snapshot?.version}</span>
                 {snapshot?.compatibility?.level === 'degraded' && (
                   <span className="compat-badge" title={snapshot.compatibility.message}>
-                    部分受限
+                    {tr('settings.degradedBadge')}
                   </span>
                 )}
               </dd>
             </dl>
             {recentWorkspaces.length > 1 && (
               <div className="recent-workspaces">
-                <div className="recent-workspaces-title">最近工作目录</div>
+                <div className="recent-workspaces-title">{tr('settings.recentWorkspaces')}</div>
                 <div className="recent-workspaces-list">
                   {recentWorkspaces.map((dir) => {
                     const isCurrent = dir.toLowerCase() === String(snapshot?.cwd || '').toLowerCase();
@@ -140,50 +143,50 @@ export function InspectorPanels({
             )}
             <div className="settings-actions">
               <button disabled={busy || working} onClick={onChooseAgentDir}>
-                选择 Pi 配置目录…
+                {tr('settings.chooseAgentDir')}
               </button>
               <button disabled={busy || working} onClick={onLoadProjectResources}>
-                加载项目资源…
+                {tr('settings.loadResources')}
               </button>
               {onOpenLogsDir && (
                 <button type="button" onClick={onOpenLogsDir}>
-                  打开日志目录
+                  {tr('settings.openLogs')}
                 </button>
               )}
               {onCopyDiagnostics && (
                 <button type="button" onClick={onCopyDiagnostics}>
-                  复制诊断信息
+                  {tr('settings.copyDiagnostics')}
                 </button>
               )}
             </div>
           </div>
 
           <div className="settings-group">
-            <div className="settings-group-title">当前会话</div>
+            <div className="settings-group-title">{tr('settings.groupSession')}</div>
             <div className="settings-actions">
               <button disabled={busy || working || status !== 'connected'} onClick={onCompact}>
-                压缩上下文
+                {tr('settings.compact')}
               </button>
               <button disabled={busy || working || status !== 'connected'} onClick={onCloneSession}>
-                克隆会话
+                {tr('settings.clone')}
               </button>
               <button disabled={status !== 'connected'} onClick={onExport}>
-                导出会话
+                {tr('settings.export')}
               </button>
-              <button onClick={() => onOpenCli(false)}>另开 CLI（独立会话）</button>
+              <button onClick={() => onOpenCli(false)}>{tr('settings.openCli')}</button>
               <button disabled={busy || working} onClick={() => onOpenCli(true)}>
-                交接会话到 CLI
+                {tr('settings.handoffCli')}
               </button>
             </div>
           </div>
 
           <div className="settings-group">
-            <div className="settings-group-title">外观主题</div>
-            <div className="theme-segmented" role="radiogroup" aria-label="主题颜色">
+            <div className="settings-group-title">{tr('settings.groupAppearance')}</div>
+            <div className="theme-segmented" role="radiogroup" aria-label={tr('settings.groupAppearance')}>
               {[
-                ['light', '浅色'],
-                ['dark', '深色'],
-                ['system', '跟随系统'],
+                ['light', tr('settings.themeLight')],
+                ['dark', tr('settings.themeDark')],
+                ['system', tr('settings.themeSystem')],
               ].map(([value, label]) => (
                 <button
                   key={value}
@@ -197,16 +200,34 @@ export function InspectorPanels({
                 </button>
               ))}
             </div>
+            <div className="settings-sublabel">{tr('settings.language')}</div>
+            <div className="theme-segmented lang-segmented" role="radiogroup" aria-label={tr('settings.language')}>
+              {[
+                ['zh', '中文'],
+                ['en', 'English'],
+              ].map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={lang === value}
+                  className={lang === value ? 'active' : ''}
+                  onClick={() => setLang(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="settings-group">
-            <div className="settings-group-title">界面与扩展</div>
+            <div className="settings-group-title">{tr('settings.groupExt')}</div>
             <div className="settings-actions">
               <button onClick={onToggleSkills}>
-                {skills ? '收起' : '命令列表'} · {commands.length}
+                {skills ? tr('settings.collapseCommands') : tr('settings.commands')} · {commands.length}
               </button>
               <button aria-expanded={pluginsOpen} onClick={onTogglePlugins}>
-                扩展活动 · {pluginActivity[activeKey]?.length || 0}
+                {tr('settings.extActivity')} · {pluginActivity[activeKey]?.length || 0}
               </button>
             </div>
           </div>
@@ -217,10 +238,10 @@ export function InspectorPanels({
         <section className="plugin-panel inspector-panel">
           <div className="plugin-panel-head">
             <div>
-              <strong>扩展活动</strong>
-              <span> · 当前 PI 会话</span>
+              <strong>{tr('plugins.title')}</strong>
+              <span>{tr('plugins.subtitle')}</span>
             </div>
-            <button onClick={onClosePlugins} aria-label="关闭扩展活动">
+            <button onClick={onClosePlugins} aria-label={tr('plugins.close')}>
               ×
             </button>
           </div>
@@ -230,7 +251,7 @@ export function InspectorPanels({
                 <article className="plugin-item" key={item.id}>
                   <div className="plugin-item-title">
                     <span className={`plugin-kind ${item.server ? 'mcp' : item.toolName ? 'extension' : 'event'}`}>
-                      {item.server ? `MCP · ${item.server}` : item.toolName ? classifyTool(item.toolName).label : 'PI 扩展'}
+                      {item.server ? `MCP · ${item.server}` : item.toolName ? classifyTool(item.toolName, lang).label : 'PI'}
                     </span>
                     <b>{item.toolName || item.method || item.type.replaceAll('_', ' ')}</b>
                     <span className="plugin-status">{item.status}</span>
@@ -240,26 +261,26 @@ export function InspectorPanels({
               ))}
             </div>
           ) : (
-            <p className="plugin-empty">当前会话暂无扩展活动。</p>
+            <p className="plugin-empty">{tr('plugins.empty')}</p>
           )}
         </section>
       )}
 
       {treeOpen && (
-        <section className="branch-panel inspector-panel" aria-label="分支树">
+        <section className="branch-panel inspector-panel" aria-label={tr('tree.title')}>
           <div className="settings-title">
-            <h2>分支树</h2>
+            <h2>{tr('tree.title')}</h2>
             <div className="branch-header-actions">
-              <button type="button" onClick={onRefreshTree} aria-label="刷新分支树" title="刷新">
+              <button type="button" onClick={onRefreshTree} aria-label={tr('common.refresh')} title={tr('common.refresh')}>
                 ↻
               </button>
-              <button type="button" onClick={onCloseTree} aria-label="关闭分支树">
+              <button type="button" onClick={onCloseTree} aria-label={tr('tree.close')}>
                 ×
               </button>
             </div>
           </div>
           {treeLoading && !branchNodes.length ? (
-            <p className="plugin-empty">正在读取分支…</p>
+            <p className="plugin-empty">{tr('tree.loading')}</p>
           ) : branchNodes.length ? (
             <div className="branch-list" role="list">
               {branchNodes.map((node) => (
@@ -273,20 +294,20 @@ export function InspectorPanels({
                     type="button"
                     className="branch-node-main"
                     disabled={busy || working || node.isCurrent || status !== 'connected'}
-                    title={node.isCurrent ? '当前所在位置' : '点击跳转到此节点'}
+                    title={node.isCurrent ? tr('tree.currentTitle') : tr('tree.jumpTitle')}
                     onClick={() => onNavigateTree?.(node.id, false)}
                   >
                     <span className={`branch-dot ${node.isCurrent ? 'current' : node.isActive ? 'active' : ''}`} aria-hidden="true" />
                     <span className="branch-node-content">
                       <span className="branch-node-meta">
                         <span className={`branch-role role-${node.role}`}>
-                          {node.role === 'user' ? '你' : node.role === 'compaction' ? '压缩' : 'PI'}
+                          {node.role === 'user' ? tr('tree.you') : node.role === 'compaction' ? tr('tree.compact') : 'PI'}
                         </span>
                         {node.label && <span className="branch-label">{node.label}</span>}
-                        {node.isCurrent && <span className="branch-current-tag">当前</span>}
+                        {node.isCurrent && <span className="branch-current-tag">{tr('tree.current')}</span>}
                         {node.timestamp && (
                           <span className="branch-time">
-                            {new Date(node.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}
+                            {new Date(node.timestamp).toLocaleTimeString(timeLocale, { hour: '2-digit', minute: '2-digit', hour12: false })}
                           </span>
                         )}
                       </span>
@@ -297,18 +318,18 @@ export function InspectorPanels({
                     <div className="branch-node-actions">
                       <button
                         type="button"
-                        title="总结当前分支后再跳转至此节点"
+                        title={tr('tree.summarizeJumpTitle')}
                         onClick={() => onNavigateTree?.(node.id, true)}
                       >
-                        总结跳转
+                        {tr('tree.summarizeJump')}
                       </button>
                       {node.role === 'user' && node.isActive && onForkNode && (
                         <button
                           type="button"
-                          title="从此节点分叉为独立会话"
+                          title={tr('tree.forkNewTitle')}
                           onClick={() => onForkNode(node.id)}
                         >
-                          新会话
+                          {tr('tree.forkNew')}
                         </button>
                       )}
                     </div>
@@ -317,7 +338,7 @@ export function InspectorPanels({
               ))}
             </div>
           ) : (
-            <p className="plugin-empty">当前会话还没有分支节点。</p>
+            <p className="plugin-empty">{tr('tree.empty')}</p>
           )}
         </section>
       )}
@@ -325,8 +346,8 @@ export function InspectorPanels({
       {skills && (
         <section className="command-list inspector-panel">
           <div className="settings-title">
-            <h2>PI 命令</h2>
-            <button onClick={onCloseSkills} aria-label="关闭命令列表">
+            <h2>{tr('commands.title')}</h2>
+            <button onClick={onCloseSkills} aria-label={tr('commands.close')}>
               ×
             </button>
           </div>

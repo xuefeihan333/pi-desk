@@ -126,13 +126,14 @@ export function parseSubagentWidgets(widgets = {}) {
   return { subagentRuns, plainWidgets, activeCount, doneCount, failedCount };
 }
 
-export function classifyTool(name) {
+export function classifyTool(name, lang = "zh") {
+  const isEn = lang === "en";
   const server = name?.match(/^mcp__(.+?)__/);
-  if (server) return { label: `MCP 插件 · ${server[1]}`, kind: "mcp", server: server[1] };
+  if (server) return { label: isEn ? `MCP · ${server[1]}` : `MCP 插件 · ${server[1]}`, kind: "mcp", server: server[1] };
   if (["read", "bash", "write", "edit", "grep", "find", "ls", "powershell"].includes(name)) {
-    return { label: "PI 内置工具", kind: "builtin" };
+    return { label: isEn ? "PI built-in" : "PI 内置工具", kind: "builtin" };
   }
-  return { label: "扩展工具", kind: "extension" };
+  return { label: isEn ? "Extension" : "扩展工具", kind: "extension" };
 }
 
 function compactText(value, limit = 64) {
@@ -142,20 +143,21 @@ function compactText(value, limit = 64) {
 }
 
 /** Zed-style quiet single-line summary for a tool call. */
-export function summarizeToolCall(name, args) {
-  const toolName = String(name || "工具");
+export function summarizeToolCall(name, args, lang = "zh") {
+  const isEn = lang === "en";
+  const toolName = String(name || (isEn ? "tool" : "工具"));
   const obj = args && typeof args === "object" ? args : {};
   const target = obj.path || obj.file_path || obj.filePath || obj.file || obj.directory || obj.dir;
   const command = obj.command || obj.cmd;
   const query = obj.pattern || obj.query || obj.regex || obj.search;
 
-  if (toolName === "read") return target ? `读取 ${compactText(target)}` : "读取文件";
-  if (toolName === "write") return target ? `写入 ${compactText(target)}` : "写入文件";
-  if (toolName === "edit") return target ? `编辑 ${compactText(target)}` : "编辑文件";
-  if (toolName === "ls") return target ? `列出 ${compactText(target)}` : "列出目录";
-  if (toolName === "find") return query || target ? `查找 ${compactText(query || target)}` : "查找文件";
-  if (toolName === "grep") return query ? `搜索 ${compactText(query)}${target ? ` · ${compactText(target, 32)}` : ""}` : "搜索代码";
-  if (toolName === "bash" || toolName === "powershell") return command ? `执行 ${compactText(command)}` : `执行 ${toolName}`;
+  if (toolName === "read") return target ? `${isEn ? "Read" : "读取"} ${compactText(target)}` : isEn ? "Read file" : "读取文件";
+  if (toolName === "write") return target ? `${isEn ? "Write" : "写入"} ${compactText(target)}` : isEn ? "Write file" : "写入文件";
+  if (toolName === "edit") return target ? `${isEn ? "Edit" : "编辑"} ${compactText(target)}` : isEn ? "Edit file" : "编辑文件";
+  if (toolName === "ls") return target ? `${isEn ? "List" : "列出"} ${compactText(target)}` : isEn ? "List dir" : "列出目录";
+  if (toolName === "find") return query || target ? `${isEn ? "Find" : "查找"} ${compactText(query || target)}` : isEn ? "Find files" : "查找文件";
+  if (toolName === "grep") return query ? `${isEn ? "Search" : "搜索"} ${compactText(query)}${target ? ` · ${compactText(target, 32)}` : ""}` : isEn ? "Search code" : "搜索代码";
+  if (toolName === "bash" || toolName === "powershell") return command ? `${isEn ? "Run" : "执行"} ${compactText(command)}` : `${isEn ? "Run" : "执行"} ${toolName}`;
 
   const mcp = toolName.match(/^mcp__(.+?)__(.+)$/);
   if (mcp) {
@@ -166,14 +168,19 @@ export function summarizeToolCall(name, args) {
   return fallback ? `${toolName} · ${fallback}` : toolName;
 }
 
-export function formatTokens(value) {
-  if (typeof value !== "number" || !Number.isFinite(value)) return "未知";
+export function formatTokens(value, lang = "zh") {
+  if (typeof value !== "number" || !Number.isFinite(value)) return lang === "en" ? "unknown" : "未知";
   if (value < 1000) return `${value}`;
   return `${(value / 1000).toFixed(value < 10000 ? 1 : 0)}k`;
 }
 
-export function formatWindowDuration(minutes) {
+export function formatWindowDuration(minutes, lang = "zh") {
   if (!Number.isFinite(minutes) || minutes <= 0) return "";
+  if (lang === "en") {
+    if (minutes >= 1440 && minutes % 1440 === 0) return `${minutes / 1440}d`;
+    if (minutes >= 60 && minutes % 60 === 0) return `${minutes / 60}h`;
+    return `${minutes}m`;
+  }
   if (minutes >= 1440 && minutes % 1440 === 0) return `${minutes / 1440}天`;
   if (minutes >= 60 && minutes % 60 === 0) return `${minutes / 60}小时`;
   return `${minutes}分钟`;
@@ -191,19 +198,36 @@ export function usageTone(percent) {
  * Preserves the baseline format when only contextPercent/tokens/window are present,
  * and appends cache/lastTurn/plan-limit details when provided by pi-bridge.ts.
  */
-export function formatUsageTitle(usage) {
+export function formatUsageTitle(usage, lang = "zh") {
   if (!Number.isFinite(usage?.contextPercent)) return "";
+  const isEn = lang === "en";
   const percent = Math.max(0, Math.min(100, usage.contextPercent));
   const label = `${percent.toFixed(1).replace(/\.0$/, "")}%`;
-  const parts = [`上下文用量 ${label} · ${formatTokens(usage.contextTokens)} / ${formatTokens(usage.contextWindow)} tokens`];
+  const parts = [
+    isEn
+      ? `Context ${label} · ${formatTokens(usage.contextTokens, lang)} / ${formatTokens(usage.contextWindow, lang)} tokens`
+      : `上下文用量 ${label} · ${formatTokens(usage.contextTokens, lang)} / ${formatTokens(usage.contextWindow, lang)} tokens`,
+  ];
   if (usage.lastTurn && typeof usage.lastTurn.input === "number") {
-    const cache = usage.lastTurn.cacheRead ? ` · 缓存命中 ${formatTokens(usage.lastTurn.cacheRead)}` : "";
-    parts.push(`上轮 输入 ${formatTokens(usage.lastTurn.input)} / 输出 ${formatTokens(usage.lastTurn.output)}${cache}`);
+    const cache = usage.lastTurn.cacheRead
+      ? isEn
+        ? ` · cache ${formatTokens(usage.lastTurn.cacheRead, lang)}`
+        : ` · 缓存命中 ${formatTokens(usage.lastTurn.cacheRead, lang)}`
+      : "";
+    parts.push(
+      isEn
+        ? `Last turn in ${formatTokens(usage.lastTurn.input, lang)} / out ${formatTokens(usage.lastTurn.output, lang)}${cache}`
+        : `上轮 输入 ${formatTokens(usage.lastTurn.input, lang)} / 输出 ${formatTokens(usage.lastTurn.output, lang)}${cache}`,
+    );
   }
   if (Array.isArray(usage.limits) && usage.limits.length) {
     const limitsText = usage.limits
-      .map((item) => `${formatWindowDuration(item.windowMinutes)}配额 ${item.usedPercent}%`)
-      .join("，");
+      .map((item) =>
+        isEn
+          ? `${formatWindowDuration(item.windowMinutes, lang)} quota ${item.usedPercent}%`
+          : `${formatWindowDuration(item.windowMinutes, lang)}配额 ${item.usedPercent}%`,
+      )
+      .join(isEn ? ", " : "，");
     parts.push(limitsText);
   }
   return parts.join(" | ");
@@ -293,25 +317,37 @@ export const THINKING_LABELS = {
   xhigh: "最高",
 };
 
-export function thinkingLabel(level) {
-  return THINKING_LABELS[level] || level || "默认";
+const THINKING_LABELS_EN = {
+  off: "Off",
+  none: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Max",
+};
+
+export function thinkingLabel(level, lang = "zh") {
+  const table = lang === "en" ? THINKING_LABELS_EN : THINKING_LABELS;
+  return table[level] || level || (lang === "en" ? "Default" : "默认");
 }
 
-export function formatShortWorkspace(cwd, segments = 2) {
+export function formatShortWorkspace(cwd, segments = 2, lang = "zh") {
   const raw = String(cwd || "").trim();
-  if (!raw) return "PI 本地会话";
+  if (!raw) return lang === "en" ? "Local Pi session" : "PI 本地会话";
   const parts = raw.split(/[\\/]+/).filter(Boolean);
   if (parts.length <= segments) return raw;
   return parts.slice(-segments).join(" / ");
 }
 
-export function commandSourceLabel(source) {
+export function commandSourceLabel(source, lang = "zh") {
   const key = String(source || "").toLowerCase();
-  if (key === "builtin" || key === "pi") return "内置";
-  if (key === "extension") return "扩展";
-  if (key === "prompt") return "提示词";
-  if (key === "skill") return "技能";
-  return source ? String(source) : "其他";
+  const isEn = lang === "en";
+  if (key === "builtin" || key === "pi") return isEn ? "Built-in" : "内置";
+  if (key === "extension") return isEn ? "Extension" : "扩展";
+  if (key === "prompt") return isEn ? "Prompt" : "提示词";
+  if (key === "skill") return isEn ? "Skill" : "技能";
+  return source ? String(source) : isEn ? "Other" : "其他";
 }
 
 export const AUTO_ARCHIVE_DAYS = 7;
@@ -331,7 +367,7 @@ export function isSessionEffectivelyArchived(session, now = Date.now()) {
   return now - ts > AUTO_ARCHIVE_DAYS * 86400000;
 }
 
-export function groupSessionsByDate(sessions = [], now = new Date()) {
+export function groupSessionsByDate(sessions = [], now = new Date(), lang = "zh") {
   const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const todayStart = startOfDay(now);
   const yesterdayStart = todayStart - 86400000;
@@ -360,12 +396,13 @@ export function groupSessionsByDate(sessions = [], now = new Date()) {
     }
   }
 
+  const isEn = lang === "en";
   return [
-    { key: "pinned", label: "置顶", items: pinned },
-    { key: "today", label: "今天", items: today },
-    { key: "yesterday", label: "昨天", items: yesterday },
-    { key: "week", label: "近 7 天", items: lastWeek },
-    { key: "earlier", label: "更早", items: earlier },
+    { key: "pinned", label: isEn ? "Pinned" : "置顶", items: pinned },
+    { key: "today", label: isEn ? "Today" : "今天", items: today },
+    { key: "yesterday", label: isEn ? "Yesterday" : "昨天", items: yesterday },
+    { key: "week", label: isEn ? "Last 7 days" : "近 7 天", items: lastWeek },
+    { key: "earlier", label: isEn ? "Earlier" : "更早", items: earlier },
   ].filter((group) => group.items.length > 0);
 }
 
@@ -445,7 +482,8 @@ function fileExtBadge(filePath) {
   return ext.slice(0, 3).toUpperCase();
 }
 
-export function describeActivityRow(name, args) {
+export function describeActivityRow(name, args, lang = "zh") {
+  const isEn = lang === "en";
   const toolName = String(name || "tool");
   const lower = toolName.toLowerCase();
   const obj = args && typeof args === "object" ? args : {};
@@ -466,23 +504,23 @@ export function describeActivityRow(name, args) {
   }
 
   if (lower === "read" || lower === "read_file") {
-    return { verb: "读取", target: fileBaseName(targetPath) || "文件", fullPath: targetPath, lineHint, extBadge: fileExtBadge(targetPath), diff: null };
+    return { verb: isEn ? "Read" : "读取", target: fileBaseName(targetPath) || (isEn ? "file" : "文件"), fullPath: targetPath, lineHint, extBadge: fileExtBadge(targetPath), diff: null };
   }
   if (lower === "write" || lower === "write_file") {
-    return { verb: "创建", target: fileBaseName(targetPath) || "文件", fullPath: targetPath, lineHint: "", extBadge: fileExtBadge(targetPath), diff };
+    return { verb: isEn ? "Created" : "创建", target: fileBaseName(targetPath) || (isEn ? "file" : "文件"), fullPath: targetPath, lineHint: "", extBadge: fileExtBadge(targetPath), diff };
   }
   if (lower === "edit" || lower === "patch") {
-    return { verb: "编辑", target: fileBaseName(targetPath) || "文件", fullPath: targetPath, lineHint: "", extBadge: fileExtBadge(targetPath), diff };
+    return { verb: isEn ? "Edited" : "编辑", target: fileBaseName(targetPath) || (isEn ? "file" : "文件"), fullPath: targetPath, lineHint: "", extBadge: fileExtBadge(targetPath), diff };
   }
   if (lower === "ls" || lower === "list_dir") {
-    return { verb: "浏览", target: fileBaseName(targetPath) || targetPath || "目录", fullPath: targetPath, lineHint: "", extBadge: "", diff: null };
+    return { verb: isEn ? "Listed" : "浏览", target: fileBaseName(targetPath) || targetPath || (isEn ? "dir" : "目录"), fullPath: targetPath, lineHint: "", extBadge: "", diff: null };
   }
   if (lower === "grep" || lower === "find" || lower === "grep_search" || lower === "search") {
-    const t = query ? compactText(query, 44) : fileBaseName(targetPath) || "内容";
-    return { verb: "搜索", target: t, fullPath: targetPath, lineHint: "", extBadge: "", diff: null };
+    const t = query ? compactText(query, 44) : fileBaseName(targetPath) || (isEn ? "content" : "内容");
+    return { verb: isEn ? "Searched" : "搜索", target: t, fullPath: targetPath, lineHint: "", extBadge: "", diff: null };
   }
   if (lower === "bash" || lower === "powershell" || lower === "shell" || lower === "exec") {
-    return { verb: "执行", target: compactText(command, 56) || toolName, fullPath: command, lineHint: "", extBadge: ">_", diff: null };
+    return { verb: isEn ? "Ran" : "执行", target: compactText(command, 56) || toolName, fullPath: command, lineHint: "", extBadge: ">_", diff: null };
   }
 
   const mcp = toolName.match(/^mcp__(.+?)__(.+)$/);
@@ -491,7 +529,7 @@ export function describeActivityRow(name, args) {
     return { verb: mcp[1], target: hint ? `${mcp[2]} · ${hint}` : mcp[2], fullPath: targetPath || command, lineHint: "", extBadge: "", diff: null };
   }
   const fallback = compactText(fileBaseName(targetPath) || command || query || obj.url || "", 48);
-  return { verb: "调用", target: fallback ? `${toolName} · ${fallback}` : toolName, fullPath: targetPath || command, lineHint: "", extBadge: "", diff: null };
+  return { verb: isEn ? "Called" : "调用", target: fallback ? `${toolName} · ${fallback}` : toolName, fullPath: targetPath || command, lineHint: "", extBadge: "", diff: null };
 }
 
 const VALID_STEP_STATUSES = new Set(["pending", "in_progress", "done", "skipped", "failed"]);

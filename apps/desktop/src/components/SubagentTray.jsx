@@ -1,4 +1,5 @@
 import React, { memo, useState } from 'react';
+import { useI18n } from '../i18n-context.jsx';
 
 function statusTone(state) {
   if (state === 'running' || state === 'queued') return 'running';
@@ -18,20 +19,21 @@ export const SubagentTray = memo(function SubagentTray({
   doneCount = 0,
   failedCount = 0,
 }) {
+  const { tr } = useI18n();
   const [open, setOpen] = useState(false);
 
   if (!subagentRuns.length && !plainWidgets.length) return null;
 
   const summaryParts = [];
-  if (activeCount > 0) summaryParts.push(`${activeCount} 运行中`);
-  if (doneCount > 0) summaryParts.push(`${doneCount} 已完成`);
-  if (failedCount > 0) summaryParts.push(`${failedCount} 异常`);
-  const summaryText = summaryParts.length ? summaryParts.join(' · ') : `${subagentRuns.length} 项任务`;
+  if (activeCount > 0) summaryParts.push(tr('subagent.running', { count: activeCount }));
+  if (doneCount > 0) summaryParts.push(tr('subagent.done', { count: doneCount }));
+  if (failedCount > 0) summaryParts.push(tr('subagent.failed', { count: failedCount }));
+  const summaryText = summaryParts.length ? summaryParts.join(' · ') : tr('subagent.tasks', { count: subagentRuns.length });
 
   return (
     <div className="subagent-tray-wrap">
       {subagentRuns.length > 0 && (
-        <div className={`subagent-tray ${open ? 'open' : ''}`} role="region" aria-label="子代理任务">
+        <div className={`subagent-tray ${open ? 'open' : ''}`} role="region" aria-label={tr('subagent.region')}>
           <button
             type="button"
             className="subagent-tray-header"
@@ -44,7 +46,7 @@ export const SubagentTray = memo(function SubagentTray({
               }`}
               aria-hidden="true"
             />
-            <span className="subagent-tray-title">子代理并行任务</span>
+            <span className="subagent-tray-title">{tr('subagent.title')}</span>
             <span className="subagent-tray-summary">{summaryText}</span>
             <svg
               className="subagent-chevron"
@@ -87,7 +89,7 @@ export const SubagentTray = memo(function SubagentTray({
       )}
       {plainWidgets.length > 0 && (
         <details className="plain-widget-tray">
-          <summary>扩展状态 · {plainWidgets.length} 项</summary>
+          <summary>{tr('subagent.plainWidgets', { count: plainWidgets.length })}</summary>
           {plainWidgets.map((item) => (
             <pre className="widget" key={item.key}>
               {item.lines.join('\n')}

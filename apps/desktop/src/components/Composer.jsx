@@ -8,6 +8,7 @@ import {
   thinkingLabel,
   usageTone,
 } from '../process-display.mjs';
+import { useI18n } from '../i18n-context.jsx';
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_ATTACHMENTS = 5;
@@ -44,6 +45,7 @@ function readImageFile(file) {
 }
 
 function ContextUsage({ usage, canCompact, onCompact }) {
+  const { lang, tr } = useI18n();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef();
 
@@ -67,7 +69,7 @@ function ContextUsage({ usage, canCompact, onCompact }) {
   const percent = Math.max(0, Math.min(100, usage.contextPercent));
   const label = `${percent.toFixed(1).replace(/\.0$/, '')}%`;
   const tone = usageTone(percent);
-  const title = formatUsageTitle(usage);
+  const title = formatUsageTitle(usage, lang);
 
   return (
     <span className="usage-anchor" ref={wrapRef}>
@@ -75,7 +77,7 @@ function ContextUsage({ usage, canCompact, onCompact }) {
         className={`context-usage tone-${tone}`}
         role="meter"
         tabIndex={0}
-        aria-label="上下文用量"
+        aria-label={tr('composer.usageLabel')}
         aria-valuenow={percent}
         aria-valuemin={0}
         aria-valuemax={100}
@@ -92,29 +94,29 @@ function ContextUsage({ usage, canCompact, onCompact }) {
         {label}
       </span>
       {open && (
-        <div className="usage-popover" role="dialog" aria-label="上下文与配额详情">
+        <div className="usage-popover" role="dialog" aria-label={tr('composer.usageTitle')}>
           <div className="usage-popover-head">
-            <strong>上下文与配额</strong>
+            <strong>{tr('composer.usageTitle')}</strong>
             <span className={`tone-${tone}`}>{label}</span>
           </div>
           <div className="usage-detail-row">
-            <span>当前上下文</span>
+            <span>{tr('composer.usageCurrent')}</span>
             <b>
-              {formatTokens(usage.contextTokens)} / {formatTokens(usage.contextWindow)}
+              {formatTokens(usage.contextTokens, lang)} / {formatTokens(usage.contextWindow, lang)}
             </b>
           </div>
           {usage.lastTurn && typeof usage.lastTurn.input === 'number' && (
             <>
               <div className="usage-detail-row">
-                <span>上轮消耗</span>
+                <span>{tr('composer.usageLastTurn')}</span>
                 <b>
-                  入 {formatTokens(usage.lastTurn.input)} · 出 {formatTokens(usage.lastTurn.output)}
+                  {lang === 'en' ? 'in' : '入'} {formatTokens(usage.lastTurn.input, lang)} · {lang === 'en' ? 'out' : '出'} {formatTokens(usage.lastTurn.output, lang)}
                 </b>
               </div>
               {usage.lastTurn.cacheRead > 0 && (
                 <div className="usage-detail-row">
-                  <span>缓存命中</span>
-                  <b>{formatTokens(usage.lastTurn.cacheRead)}</b>
+                  <span>{tr('composer.usageCache')}</span>
+                  <b>{formatTokens(usage.lastTurn.cacheRead, lang)}</b>
                 </div>
               )}
             </>
@@ -126,7 +128,7 @@ function ContextUsage({ usage, canCompact, onCompact }) {
                 return (
                   <div className="usage-limit-item" key={item.windowMinutes}>
                     <div className="usage-detail-row">
-                      <span>{formatWindowDuration(item.windowMinutes)}配额</span>
+                      <span>{lang === 'en' ? `${formatWindowDuration(item.windowMinutes, lang)} quota` : `${formatWindowDuration(item.windowMinutes, lang)}配额`}</span>
                       <b className={`tone-${limitTone}`}>{item.usedPercent}%</b>
                     </div>
                     <div className="usage-limit-bar">
@@ -146,7 +148,7 @@ function ContextUsage({ usage, canCompact, onCompact }) {
               onCompact();
             }}
           >
-            压缩上下文 (Compact)
+            {tr('composer.usageCompact')}
           </button>
         </div>
       )}
@@ -242,6 +244,7 @@ function ComposerPicker({ label, title, currentLabel, options, activeKey, disabl
 }
 
 function CompactingBar({ compacting }) {
+  const { tr } = useI18n();
   const [now, setNow] = useState(() => Date.now());
   const active = Boolean(compacting?.active);
   const startedAt = compacting?.startedAt || 0;
@@ -261,7 +264,7 @@ function CompactingBar({ compacting }) {
   return (
     <div className="compacting-bar" role="status" aria-live="polite" data-status="compacting">
       <span className="compacting-dot" aria-hidden="true" />
-      <span>正在压缩上下文以释放空间…</span>
+      <span>{tr('composer.compacting')}</span>
       <span className="compacting-timer">
         {mins}:{secs}
       </span>
@@ -294,6 +297,7 @@ export function Composer({
   onAbort,
   onCompact,
 }) {
+  const { lang, tr } = useI18n();
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -308,10 +312,10 @@ export function Composer({
       (cmd) => !query || cmd.name.toLowerCase().includes(query) || (cmd.description || '').toLowerCase().includes(query),
     );
     if (!filtered.length) return null;
-    const groupOrder = ['内置', '扩展', '提示词', '技能', '其他'];
+    const groupOrder = ['builtin', 'extension', 'prompt', 'skill', 'other'].map((k) => commandSourceLabel(k, lang));
     const byGroup = new Map();
     for (const cmd of filtered) {
-      const label = commandSourceLabel(cmd.source);
+      const label = commandSourceLabel(cmd.source, lang);
       const list = byGroup.get(label) || [];
       list.push(cmd);
       byGroup.set(label, list);
@@ -325,7 +329,7 @@ export function Composer({
       .map(([label, items]) => ({ label, items }));
     const flat = groups.flatMap((g) => g.items);
     return { groups, flat, total: flat.length };
-  }, [commands, draft, slashDismissed]);
+  }, [commands, draft, lang, slashDismissed]);
 
   const modelOptions = useMemo(
     () =>
@@ -343,11 +347,11 @@ export function Composer({
     () =>
       (levels || []).map((level) => ({
         key: level,
-        label: `思考 · ${thinkingLabel(level)}`,
+        label: tr('composer.thinkingPrefix', { label: thinkingLabel(level, lang) }),
         sub: level,
         level,
       })),
-    [levels],
+    [lang, levels, tr],
   );
 
   useEffect(() => {
@@ -373,7 +377,7 @@ export function Composer({
     if (!onAddAttachments || !files?.length) return;
     const room = Math.max(0, MAX_ATTACHMENTS - attachments.length);
     if (room === 0) {
-      onNotify?.(`单条消息最多附加 ${MAX_ATTACHMENTS} 张图片`, 'error');
+      onNotify?.(tr('composer.imageMax', { count: MAX_ATTACHMENTS }), 'error');
       return;
     }
     const accepted = [];
@@ -381,7 +385,7 @@ export function Composer({
       try {
         accepted.push(await readImageFile(file));
       } catch (err) {
-        onNotify?.(err.message || '图片读取失败', 'error');
+        onNotify?.(err.message || tr('composer.imageReadFail'), 'error');
       }
     }
     if (accepted.length) onAddAttachments(accepted);
@@ -485,16 +489,16 @@ export function Composer({
   }
 
   const activeModelKey = current?.model ? `${current.model.provider}/${current.model.id}` : '';
-  const activeModelLabel = current?.model?.name || current?.model?.id || '选择模型';
+  const activeModelLabel = current?.model?.name || current?.model?.id || tr('composer.modelLabel');
   const activeThinkKey = current?.thinkingLevel || 'off';
-  const activeThinkLabel = `思考 · ${thinkingLabel(activeThinkKey)}`;
+  const activeThinkLabel = tr('composer.thinkingPrefix', { label: thinkingLabel(activeThinkKey, lang) });
   const canSend = Boolean(draft.trim() || attachments.length > 0);
 
   return (
     <div className="composer-area">
       <CompactingBar compacting={compacting} />
       {slashMatch && (
-        <div className="slash-menu" role="listbox" aria-label="斜杠命令补全">
+        <div className="slash-menu" role="listbox" aria-label={tr('composer.slashLabel')}>
           <div className="slash-menu-list">
             {(() => {
               let runningIndex = 0;
@@ -522,7 +526,7 @@ export function Composer({
                         }}
                       >
                         <b>/{command.name}</b>
-                        <span>{command.description || command.source || 'PI 命令'}</span>
+                        <span>{command.description || command.source || 'PI'}</span>
                       </button>
                     );
                   })}
@@ -531,8 +535,8 @@ export function Composer({
             })()}
           </div>
           <div className="slash-menu-footer" role="presentation">
-            <span>共 {slashMatch.total} 条命令{slashMatch.total > 6 ? ' · 可滚动' : ''}</span>
-            <span>↑↓ 选择 · Tab 补全</span>
+            <span>{tr('composer.slashFooter', { count: slashMatch.total })}{slashMatch.total > 6 ? tr('composer.slashScrollable') : ''}</span>
+            <span>{tr('composer.slashHint')}</span>
           </div>
         </div>
       )}
@@ -548,15 +552,15 @@ export function Composer({
         }}
       >
         {attachments.length > 0 && (
-          <div className="attachment-strip" aria-label="已附加图片">
+          <div className="attachment-strip" aria-label={tr('composer.attach')}>
             {attachments.map((img) => (
               <div key={img.id} className="attachment-thumb">
                 <img src={img.previewUrl} alt={img.name} />
                 <button
                   type="button"
                   className="attachment-remove"
-                  aria-label={`移除图片 ${img.name}`}
-                  title="移除图片"
+                  aria-label={img.name}
+                  title={tr('common.close')}
                   onClick={() => onRemoveAttachment?.(img.id)}
                 >
                   ×
@@ -567,11 +571,11 @@ export function Composer({
         )}
         <textarea
           ref={composerRef}
-          aria-label="消息"
+          aria-label="Message"
           value={draft}
           onChange={(e) => onChangeDraft(e.target.value)}
           onPaste={handlePaste}
-          placeholder={dragging ? '松开即可插入图片或文件路径…' : '发消息给 PI… 支持 Ctrl+V 粘贴截图、输入 / 触发命令或拖入文件'}
+          placeholder={dragging ? tr('composer.placeholderDrag') : tr('composer.placeholder')}
           onKeyDown={handleKeyDown}
           rows={2}
         />
@@ -588,7 +592,7 @@ export function Composer({
           }}
         />
         {busy && !current?.pendingMessageCount && (
-          <div className="composer-busy-hint-bar">Enter 排队 · Ctrl+Enter 插话 · Esc 停止</div>
+          <div className="composer-busy-hint-bar">{tr('composer.busyHint')}</div>
         )}
         <div className="composer-actions">
           <div className="composer-controls">
@@ -596,8 +600,8 @@ export function Composer({
               <button
                 type="button"
                 className="composer-slash-btn composer-attach-btn"
-                aria-label="添加图片附件"
-                title="添加图片或按 Ctrl+V 直接粘贴截图"
+                aria-label={tr('composer.attach')}
+                title={tr('composer.attachTitle')}
                 disabled={busy || working}
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -608,8 +612,8 @@ export function Composer({
               <button
                 type="button"
                 className="composer-slash-btn"
-                aria-label="快捷命令"
-                title="插入斜杠命令 /"
+                aria-label={tr('composer.slash')}
+                title={tr('composer.slashTitle')}
                 onClick={triggerSlashMenu}
               >
                 /
@@ -618,8 +622,8 @@ export function Composer({
             {modelOptions.length > 0 && onSelectModel ? (
               <ComposerPicker
                 className="composer-model-picker"
-                label="快捷切换模型"
-                title="切换模型"
+                label={tr('composer.pickModel')}
+                title={tr('composer.pickModel')}
                 currentLabel={activeModelLabel}
                 options={modelOptions}
                 activeKey={activeModelKey}
@@ -632,8 +636,8 @@ export function Composer({
             {thinkingOptions.length > 0 && onSelectThinkingLevel ? (
               <ComposerPicker
                 className="composer-think-picker"
-                label="快捷切换思考深度"
-                title="切换思考深度"
+                label={tr('composer.pickThinking')}
+                title={tr('composer.pickThinking')}
                 currentLabel={activeThinkLabel}
                 options={thinkingOptions}
                 activeKey={activeThinkKey}
@@ -647,22 +651,22 @@ export function Composer({
               onCompact={onCompact}
             />
           </div>
-          {current?.pendingMessageCount ? <span className="queue">{`${current.pendingMessageCount} 条待处理`}</span> : null}
+          {current?.pendingMessageCount ? <span className="queue">{tr('composer.pendingCount', { count: current.pendingMessageCount })}</span> : null}
           {busy || retryAt > 0 ? (
             <button type="button" className="stop" onClick={onAbort}>
-              停止
+              {tr('composer.stop')}
             </button>
           ) : null}
           {busy && (
             <button type="button" disabled={!canSend} onClick={() => onSend(true)}>
-              调整方向
+              {tr('composer.steer')}
             </button>
           )}
-          <button className="primary send-btn" disabled={!canSend || status !== 'connected'} type="submit" title="发送 · Enter">
+          <button className="primary send-btn" disabled={!canSend || status !== 'connected'} type="submit" title={`${tr('composer.send')} · Enter`}>
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M8 12.5V3.5M4 7.5 8 3.5l4 4" />
             </svg>
-            <span>{busy ? '排队追加' : '发送'}</span>
+            <span>{busy ? tr('composer.queue') : tr('composer.send')}</span>
           </button>
         </div>
       </form>

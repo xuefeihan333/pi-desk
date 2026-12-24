@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n-context.jsx';
 
 export function UiDialog({ request: r, onRespond }) {
+  const { tr } = useI18n();
   const [value, setValue] = useState(r.prefill || r.options?.[0] || '');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
@@ -33,7 +35,7 @@ export function UiDialog({ request: r, onRespond }) {
         className="dialog"
         role="dialog"
         aria-modal="true"
-        aria-label={r.title || 'CLI 请求'}
+        aria-label={r.title || tr('dialog.defaultTitle')}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.preventDefault();
@@ -53,10 +55,10 @@ export function UiDialog({ request: r, onRespond }) {
           }
         }}
       >
-        <h2>{r.title || 'CLI 请求'}</h2>
+        <h2>{r.title || tr('dialog.defaultTitle')}</h2>
         {r.message && <p>{r.message}</p>}
         {r.method === 'select' ? (
-          <select ref={ref} aria-label="选择" value={value} onChange={(e) => setValue(e.target.value)}>
+          <select ref={ref} aria-label={tr('dialog.select')} value={value} onChange={(e) => setValue(e.target.value)}>
             {r.options?.map((option) => (
               <option key={option}>{option}</option>
             ))}
@@ -64,7 +66,7 @@ export function UiDialog({ request: r, onRespond }) {
         ) : r.method !== 'confirm' ? (
           <textarea
             ref={ref}
-            aria-label="回复"
+            aria-label={tr('dialog.reply')}
             value={value}
             placeholder={r.placeholder}
             rows={r.method === 'editor' ? 8 : 3}
@@ -74,14 +76,14 @@ export function UiDialog({ request: r, onRespond }) {
         {error && <p role="alert">{error}</p>}
         <div>
           <button ref={r.method === 'confirm' ? ref : undefined} disabled={sending} onClick={() => void answer({ cancelled: true })}>
-            取消
+            {tr('common.cancel')}
           </button>
           <button
             className="primary"
             disabled={sending}
             onClick={() => void answer(r.method === 'confirm' ? { confirmed: true } : { value })}
           >
-            {r.method === 'confirm' ? '确认' : '提交'}
+            {r.method === 'confirm' ? tr('common.confirm') : tr('common.submit')}
           </button>
         </div>
       </section>
