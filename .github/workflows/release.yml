@@ -39,22 +39,7 @@ jobs:
           Write-Host "Version verified: $pkgVersion"
 
       - name: Install dependencies
-        shell: pwsh
-        run: |
-          if (Test-Path pnpm-lock.yaml) {
-            pnpm install --frozen-lockfile
-          } else {
-            pnpm install --no-frozen-lockfile
-          }
-
-      - name: Upload generated lockfile (if missing in repo)
-        if: hashFiles('pnpm-lock.yaml') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: pnpm-lock-yaml
-          path: pnpm-lock.yaml
-          if-no-files-found: ignore
-          retention-days: 7
+        run: pnpm install --frozen-lockfile
 
       - name: Run desktop unit tests
         run: pnpm desktop:test
