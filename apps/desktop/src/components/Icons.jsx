@@ -156,3 +156,27 @@ export function BranchIcon(props) {
     </Svg>
   );
 }
+
+export function StopIcon({ size = 12, className }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 16 16"
+      width={size}
+      height={size}
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" />
+    </svg>
+  );
+}
+
+export function SteerIcon(props) {
+  return (
+    <Svg {...props} strokeWidth={1.6}>
+      <path d="M3 4.5v3.5a2 2 0 0 0 2 2h7.5" />
+      <path d="m9.5 7 3 3-3 3" />
+    </Svg>
+  );
+}

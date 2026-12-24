@@ -376,6 +376,7 @@ aside.collapsed {
   font-weight: 450;
 }
 .workspace > span:first-child { color: var(--text-secondary); display: inline-flex; align-items: center; }
+.workspace:disabled { opacity: 0.65; }
 .workspace > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .workspace > span:last-child { color: var(--muted); display: inline-flex; align-items: center; }
 
@@ -1425,19 +1426,43 @@ header button, header input, header form {
 }
 
 .settings-group {
-  padding: 14px 0;
+  padding: 10px 0;
   border-bottom: 1px solid var(--line-subtle);
 }
 .settings-group:last-child { border-bottom: none; padding-bottom: 4px; }
 .settings-group-title,
 .settings-group-label {
-  margin-bottom: 10px;
+  margin-bottom: 7px;
   color: var(--muted);
   font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.05em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+.settings-busy-note {
+  margin: -2px 0 8px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.settings-env-details summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0;
+  user-select: none;
+}
+.settings-env-details summary::-webkit-details-marker { display: none; }
+.settings-env-details summary::after {
+  content: "›";
+  font-size: 13px;
+  line-height: 1;
+  color: var(--muted);
+  transition: transform 140ms ease;
+}
+.settings-env-details[open] summary { margin-bottom: 8px; }
+.settings-env-details[open] summary::after { transform: rotate(90deg); }
 .cli-version-row {
   display: inline-flex;
   align-items: center;
@@ -1820,16 +1845,16 @@ header button, header input, header form {
 .slash-menu button span { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .composer-area form {
-  padding: 12px 14px 10px 16px;
+  padding: 10px 12px 8px 14px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 16px;
   background: var(--surface);
   box-shadow: var(--shadow-composer);
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 .composer-area form:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong));
-  box-shadow: 0 0 0 1.5px var(--accent-ring), var(--shadow-composer);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line-strong));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent), var(--shadow-composer);
 }
 .composer-area form.dragging {
   border-color: var(--accent);
@@ -1838,15 +1863,15 @@ header button, header input, header form {
 }
 .composer-area textarea {
   width: 100%;
-  min-height: 46px;
+  min-height: 36px;
   max-height: 180px;
   overflow-y: hidden;
   resize: none;
   border: 0;
   outline: none;
   background: transparent;
-  font-size: 14.5px;
-  line-height: 1.55;
+  font-size: 14px;
+  line-height: 1.5;
   box-shadow: none;
 }
 .composer-area textarea:focus-visible { box-shadow: none; }
@@ -1923,14 +1948,16 @@ header button, header input, header form {
   flex-shrink: 0;
 }
 .queued-steer-btn {
-  padding: 2px 8px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--surface);
-  color: var(--text);
-  font-size: 11px;
-  font-weight: 550;
-  white-space: nowrap;
+  color: var(--text-secondary);
 }
 .queued-steer-btn:hover {
   border-color: var(--accent);
@@ -2075,6 +2102,16 @@ header button, header input, header form {
 }
 .primary:hover:not(:disabled) { background: var(--strong-hover) !important; }
 .primary:disabled { background: var(--hover) !important; color: var(--disabled) !important; opacity: 1; }
+.icon-action-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
 .stop {
   padding: 6px 12px;
   border-radius: 999px;
@@ -2083,18 +2120,21 @@ header button, header input, header form {
   font-size: 12px;
   font-weight: 550;
 }
+.stop.icon-action-btn { padding: 0; }
 .steer-btn {
   padding: 6px 12px;
   border: 1px solid var(--line-strong);
   border-radius: 999px;
   background: var(--surface);
-  color: var(--text);
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 550;
 }
+.steer-btn.icon-action-btn { padding: 0; }
 .steer-btn:hover:not(:disabled) {
   background: var(--hover);
   border-color: var(--accent);
+  color: var(--accent);
 }
 .steer-btn:disabled {
   border-color: var(--line);

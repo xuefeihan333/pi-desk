@@ -41,6 +41,20 @@ export function CountdownStatus({ status, busy, retryAt }) {
     return null;
   }
 
+  // While actively streaming normally, show a quiet pulsing dot only (text stays in sidebar & live step row).
+  if (status === 'connected' && busy && !activeCountdown) {
+    return (
+      <span
+        role="status"
+        className="state connected quiet-dot"
+        aria-label={tr('status.busy')}
+        title={tr('status.busy')}
+      >
+        <span className="status-dot pulsing" aria-hidden="true" />
+      </span>
+    );
+  }
+
   return (
     <span role="status" className={status === 'connected' ? 'state connected' : 'state'}>
       <span className={`status-dot ${busy || status === 'connecting' || status === 'reconnecting' ? 'pulsing' : ''}`} aria-hidden="true" />

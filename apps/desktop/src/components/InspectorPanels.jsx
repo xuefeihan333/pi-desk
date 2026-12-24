@@ -47,6 +47,19 @@ export function InspectorPanels({
   const { lang, setLang, tr } = useI18n();
   if (!settings && !pluginsOpen && !skills && !treeOpen) return null;
   const recentWorkspaces = (snapshot?.recentWorkspaces || []).filter(Boolean);
+  const baseCounts = new Map();
+  for (const dir of recentWorkspaces) {
+    const base = (dir.split(/[\\/]/).filter(Boolean).pop() || dir).toLowerCase();
+    baseCounts.set(base, (baseCounts.get(base) || 0) + 1);
+  }
+  const formatRecentLabel = (dir) => {
+    const parts = dir.split(/[\\/]/).filter(Boolean);
+    const base = parts[parts.length - 1] || dir;
+    if ((baseCounts.get(base.toLowerCase()) || 0) > 1 && parts.length >= 2) {
+      return `${parts[parts.length - 2]}/${base}`;
+    }
+    return base;
+  };
   const timeLocale = lang === 'en' ? 'en-US' : 'zh-CN';
 
   return (
@@ -142,8 +155,8 @@ export function InspectorPanels({
             </div>
           </div>
 
-          <div className="settings-group">
-            <div className="settings-group-title">{tr('settings.groupEnv')}</div>
+          <details className="settings-group settings-env-details">
+            <summary className="settings-group-title">{tr('settings.groupEnv')}</summary>
             <dl>
               <dt>{tr('settings.cwd')}</dt>
               <dd>{snapshot?.cwd}</dd>
@@ -165,7 +178,7 @@ export function InspectorPanels({
                 <div className="recent-workspaces-list">
                   {recentWorkspaces.map((dir) => {
                     const isCurrent = dir.toLowerCase() === String(snapshot?.cwd || '').toLowerCase();
-                    const shortName = dir.split(/[\\/]/).filter(Boolean).pop() || dir;
+                    const shortName = formatRecentLabel(dir);
                     return (
                       <button
                         key={dir}
@@ -205,10 +218,13 @@ export function InspectorPanels({
                 </button>
               )}
             </div>
-          </div>
+          </details>
 
           <div className="settings-group">
             <div className="settings-group-title">{tr('settings.groupSession')}</div>
+            {(busy || working) && (
+              <div className="settings-busy-note" role="status">{tr('settings.busyNotice')}</div>
+            )}
             <div className="settings-actions">
               <button disabled={busy || working || status !== 'connected'} onClick={onCompact}>
                 {tr('settings.compact')}

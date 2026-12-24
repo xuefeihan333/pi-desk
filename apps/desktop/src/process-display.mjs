@@ -520,7 +520,10 @@ export function describeActivityRow(name, args, lang = "zh") {
     return { verb: isEn ? "Searched" : "搜索", target: t, fullPath: targetPath, lineHint: "", extBadge: "", diff: null };
   }
   if (lower === "bash" || lower === "powershell" || lower === "shell" || lower === "exec") {
-    return { verb: isEn ? "Ran" : "执行", target: compactText(command, 56) || toolName, fullPath: command, lineHint: "", extBadge: ">_", diff: null };
+    const cleaned = String(command || "")
+      .replace(/^(?:powershell(?:\.exe)?|pwsh(?:\.exe)?)\s+(?:-(?:NoProfile|NonInteractive|ExecutionPolicy\s+\S+)\s+)*-(?:Command|c)\s+/i, "PowerShell · ")
+      .replace(/^(?:cmd(?:\.exe)?)\s+\/c\s+/i, "cmd · ");
+    return { verb: isEn ? "Ran" : "执行", target: compactText(cleaned, 52) || toolName, fullPath: command, lineHint: "", extBadge: ">_", diff: null };
   }
 
   const mcp = toolName.match(/^mcp__(.+?)__(.+)$/);

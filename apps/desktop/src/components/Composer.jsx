@@ -9,6 +9,7 @@ import {
   usageTone,
 } from '../process-display.mjs';
 import { useI18n } from '../i18n-context.jsx';
+import { SteerIcon, StopIcon } from './Icons.jsx';
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_ATTACHMENTS = 5;
@@ -68,6 +69,7 @@ function ContextUsage({ usage, canCompact, onCompact }) {
   if (!Number.isFinite(usage?.contextPercent)) return null;
   const percent = Math.max(0, Math.min(100, usage.contextPercent));
   const label = `${percent.toFixed(1).replace(/\.0$/, '')}%`;
+  const shortLabel = tr('composer.usageShort', { percent: Math.round(percent) });
   const tone = usageTone(percent);
   const title = formatUsageTitle(usage, lang);
 
@@ -91,7 +93,7 @@ function ContextUsage({ usage, canCompact, onCompact }) {
           }
         }}
       >
-        {label}
+        {shortLabel}
       </span>
       {open && (
         <div className="usage-popover" role="dialog" aria-label={tr('composer.usageTitle')}>
@@ -576,10 +578,11 @@ export function Composer({
                       <button
                         type="button"
                         className="queued-steer-btn"
-                        title={tr('composer.steerHint')}
+                        aria-label={tr('composer.steerNow')}
+                        title={`${tr('composer.steerNow')} · ${tr('composer.steerHint')}`}
                         onClick={() => onSteerQueued(item.id)}
                       >
-                        {tr('composer.steerNow')}
+                        <SteerIcon size={12} />
                       </button>
                     )}
                     {onRemoveQueued && (
@@ -625,7 +628,7 @@ export function Composer({
           onPaste={handlePaste}
           placeholder={dragging ? tr('composer.placeholderDrag') : tr('composer.placeholder')}
           onKeyDown={handleKeyDown}
-          rows={2}
+          rows={1}
         />
         <input
           ref={fileInputRef}
@@ -639,9 +642,6 @@ export function Composer({
             void ingestImageFiles(picked);
           }}
         />
-        {busy && !current?.pendingMessageCount && (
-          <div className="composer-busy-hint-bar">{tr('composer.busyHint')}</div>
-        )}
         <div className="composer-actions">
           <div className="composer-controls">
             {onAddAttachments && (
@@ -701,25 +701,38 @@ export function Composer({
           </div>
           {current?.pendingMessageCount ? <span className="queue">{tr('composer.pendingCount', { count: current.pendingMessageCount })}</span> : null}
           {busy || retryAt > 0 ? (
-            <button type="button" className="stop" onClick={onAbort}>
-              {tr('composer.stop')}
+            <button
+              type="button"
+              className="stop icon-action-btn"
+              aria-label={tr('composer.stop')}
+              title={`${tr('composer.stop')} · Esc`}
+              onClick={onAbort}
+            >
+              <StopIcon size={11} />
             </button>
           ) : null}
           {busy && (
-            <button type="button" className="steer-btn" disabled={!canSend} title={tr('composer.steerHint')} onClick={() => onSend(true)}>
-              {tr('composer.steer')}
+            <button
+              type="button"
+              className="steer-btn icon-action-btn"
+              disabled={!canSend}
+              aria-label={tr('composer.steer')}
+              title={`${tr('composer.steer')} · Ctrl+Enter · ${tr('composer.steerHint')}`}
+              onClick={() => onSend(true)}
+            >
+              <SteerIcon size={14} />
             </button>
           )}
           <button
-            className="primary send-btn"
+            className="primary send-btn icon-action-btn"
             disabled={!canSend || status !== 'connected'}
             type="submit"
-            title={busy ? `${tr('composer.queueHint')} · Enter` : `${tr('composer.send')} · Enter`}
+            aria-label={busy ? tr('composer.queue') : tr('composer.send')}
+            title={busy ? `${tr('composer.queue')} · Enter · ${tr('composer.queueHint')}` : `${tr('composer.send')} · Enter`}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M8 12.5V3.5M4 7.5 8 3.5l4 4" />
             </svg>
-            <span>{busy ? tr('composer.queue') : tr('composer.send')}</span>
           </button>
         </div>
       </form>

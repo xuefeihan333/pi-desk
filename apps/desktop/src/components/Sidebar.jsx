@@ -88,7 +88,8 @@ export function Sidebar({
     const canReleaseWorker =
       !isCurrent && s.connection === 'connected' && !s.busy && !s.hasPendingInput && typeof onCloseWorker === 'function';
     const fullTitle = s.name || s.firstMessage || tr('sidebar.newTitle');
-    const tooltipParts = [fullTitle];
+    const msgSummary = tr('sidebar.msgCount', { count: s.messageCount ?? 0 });
+    const tooltipParts = [fullTitle, msgSummary];
     if (s.error) tooltipParts.push(s.error);
     if (showWorkspaceTag && s.cwd) tooltipParts.push(s.cwd);
     const stateTone =
@@ -122,7 +123,6 @@ export function Sidebar({
             {s.modified && (
               <span>{new Date(s.modified).toLocaleDateString(dateLocale, { month: 'short', day: 'numeric' })}</span>
             )}
-            <span>{tr('sidebar.msgCount', { count: s.messageCount ?? 0 })}</span>
           </small>
         </button>
         <div className="session-actions">
