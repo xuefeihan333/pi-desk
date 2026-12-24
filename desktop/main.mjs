@@ -873,11 +873,8 @@ async function chooseWorkerSessionOnce(file) {
     const targetCwd = headerCwd ? resolve(headerCwd) : cwd;
     if (!sameSessionPath(targetCwd, cwd)) {
       if (!existsSync(targetCwd)) throw new Error(`该会话的原工作目录不存在：${targetCwd}`);
-      if (await warnWorkspaceSwitchBlocked()) {
-        throw new Error('当前有运行中或待恢复的任务，请先停止后再打开其他目录的会话');
-      }
-      // Keep recent idle workers warm (bounded by evictIdleWorkers) and fall through
-      // so we reuse an existing warm worker for targetCwd when one is already running.
+      // Multi-worker safe: keep running/pending workers alive in their own cwd
+      // while opening or reusing a warm worker for targetCwd.
       cwd = targetCwd;
       recentWorkspaces = recordRecentWorkspace(recentWorkspaces, cwd, { limit: DEFAULT_MAX_RECENT_WORKSPACES });
       save();
