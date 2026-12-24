@@ -1,0 +1,57 @@
+{
+  "name": "pi-desk",
+  "version": "0.1.0",
+  "description": "Lightweight Windows desktop client for the native Pi Coding Agent CLI",
+  "main": "desktop/main.mjs",
+  "private": true,
+  "license": "MIT",
+  "author": "xuefeihan333 <xuefeihan333@users.noreply.github.com>",
+  "homepage": "https://github.com/xuefeihan333/pi-desk#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xuefeihan333/pi-desk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xuefeihan333/pi-desk/issues"
+  },
+  "type": "module",
+  "packageManager": "pnpm@11.22.0",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "desktop:build": "pnpm --filter @pi/desktop-ui build",
+    "desktop:package": "pnpm desktop:build && electron-builder --win dir",
+    "desktop:test": "node --test desktop/rpc.test.mjs desktop/safety.test.mjs desktop/messages.test.mjs desktop/runtime.test.mjs desktop/paths.test.mjs desktop/worker-policy.test.mjs desktop/session-watcher.test.mjs desktop/session-tree.test.mjs desktop/diagnostics.test.mjs apps/desktop/src/retry-action.test.mjs apps/desktop/src/process-display.test.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.pi-desk.app",
+    "productName": "PI Desk",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop/**/*",
+      "extensions/pi-bridge.ts",
+      "package.json",
+      "!desktop/**/*.test.mjs"
+    ],
+    "win": {
+      "target": "dir",
+      "artifactName": "PI-Desk.exe",
+      "icon": "desktop/icon.ico",
+      "signExecutable": false
+    },
+    "asarUnpack": [
+      "desktop/**/*.mjs",
+      "desktop/**/*.cjs",
+      "desktop/icon.ico",
+      "extensions/pi-bridge.ts"
+    ]
+  }
+}
