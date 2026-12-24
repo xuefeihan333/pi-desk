@@ -157,6 +157,28 @@ export async function switchWorkerSessionTx({
 }
 
 /**
+ * Deduplicates worker descriptors pointing to the same session file so a single
+ * PI Desk process never spawns two competing workers against its own session lock.
+ * Prefers entries matching `preferredKey` or having unfinished work (`busy`/`resumeTask`).
+ */
+export function dedupeWorkersBySession(entries = [], { normalizePath = (p) => String(p || '').toLowerCase(), preferredKey = '' } = {}) {
+  const chosen = new Map();
+  const score = (item) =>
+    (item.connection === 'connected' ? 10 : item.connection === 'connecting' ? 6 : 0) +
+    (preferredKey && (item.key === preferredKey || item.sessionFile === preferredKey) ? 4 : 0) +
+    (item.busy || item.resumeTask ? 1 : 0);
+  for (const item of entries || []) {
+    if (!item?.sessionFile) continue;
+    const norm = normalizePath(item.sessionFile);
+    const prev = chosen.get(norm);
+    if (!prev || score(item) > score(prev)) {
+      chosen.set(norm, item);
+    }
+  }
+  return [...chosen.values()];
+}
+
+/**
  * Mutex-protected resume submission (#3).
  * Prevents concurrent duplicate prompts and only clears pendingResume/resumeTask
  * AFTER the CLI accepts the prompt; restores pending state on failure/disconnect.

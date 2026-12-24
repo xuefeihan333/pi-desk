@@ -28,6 +28,7 @@ import {
   DEFAULT_MAX_IDLE_WORKERS,
   DEFAULT_MAX_RECENT_WORKSPACES,
   createSessionCache,
+  dedupeWorkersBySession,
   executeResumeTaskTx,
   isExternalHttpUrl,
   recordRecentWorkspace,
@@ -590,6 +591,21 @@ async function startWorker({
   const compatibility = checkCompatibility(runtime.version);
   if (!compatibility.ok) throw new Error(compatibility.message);
   const openingExisting = Boolean(sessionFile && existsSync(sessionFile));
+  if (openingExisting && !replace) {
+    const existingLive = [...workers.values()].find(
+      (w) =>
+        w &&
+        w.key !== key &&
+        sameSessionPath(w.sessionFile, sessionFile) &&
+        (w.connection === 'connected' || w.connection === 'connecting'),
+    );
+    if (existingLive) {
+      if (existingLive.connection === 'connecting' && existingLive.starting) await existingLive.starting;
+      if (activate) activateWorker(existingLive);
+      return publishSnapshot(existingLive);
+    }
+  }
+  const previousActiveKey = activeKey;
   const worker = {
     key,
     sessionFile,
@@ -773,8 +789,14 @@ async function startWorker({
   } catch (error) {
     diagnostics.write('error', `worker:${worker.key}`, `start failed: ${error?.message || error}`);
     await stopWorker(worker);
-    worker.connection = 'closed';
-    worker.error = error.message;
+    if (!replace && (error?.name === 'SessionLockError' || !worker.started)) {
+      if (workers.get(worker.key) === worker) workers.delete(worker.key);
+      if (activeKey === worker.key) activeKey = previousActiveKey;
+      save();
+    } else {
+      worker.connection = 'closed';
+      worker.error = error.message;
+    }
     publishThreads();
     rejectStarting(error);
     throw error;
@@ -916,7 +938,18 @@ function activateWorker(worker) {
 }
 
 async function chooseWorkerSessionOnce(file) {
-  let worker = [...workers.values()].find((w) => sameSessionPath(w.sessionFile, file));
+  const matches = [...workers.values()].filter((w) => sameSessionPath(w.sessionFile, file));
+  let worker =
+    matches.find((w) => w.connection === 'connected') ||
+    matches.find((w) => w.connection === 'connecting') ||
+    matches[0];
+  if (worker) {
+    for (const stale of matches) {
+      if (stale !== worker && stale.connection === 'closed') {
+        workers.delete(stale.key);
+      }
+    }
+  }
   if (!worker) {
     if (!isValidSessionFile(file)) {
       throw new Error('找不到该 Pi 会话文件');
@@ -1100,8 +1133,11 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
               ? [{ sessionFile: checkpoint.sessionFile, cwd: checkpoint.cwd || cwd, busy: checkpoint.busy, resumeTask: checkpoint.resumeTask }]
               : []
         ).map((w) => ({ ...w, key: w.key || `thread:${randomUUID()}` }));
-        const resumable = saved.filter((w) => w.sessionFile && existsSync(w.sessionFile));
         const selected = checkpoint.activeSession || checkpoint.sessionFile;
+        const resumable = dedupeWorkersBySession(
+          saved.filter((w) => w.sessionFile && existsSync(w.sessionFile)),
+          { normalizePath: sessionKey, preferredKey: selected },
+        );
         if (resumable.length) {
           const activeSaved = resumable.find((w) => w.key === selected || w.sessionFile === selected) || resumable[0];
           // Lazy-start: only boot the active session plus any sessions that had unfinished work.

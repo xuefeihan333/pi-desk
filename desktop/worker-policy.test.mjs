@@ -3,6 +3,7 @@ import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import {
   createSessionCache,
+  dedupeWorkersBySession,
   executeResumeTaskTx,
   isExternalHttpUrl,
   recordRecentWorkspace,
@@ -250,4 +251,27 @@ test('runBoundedChildProcess enforces byte limit, timeout, and single-settle gua
   const slowPromise = runBoundedChildProcess(slow, { maxBytes: 64, timeoutMs: 30, timeoutError: 'TIMED_OUT' });
   await assert.rejects(() => slowPromise, /TIMED_OUT/);
   assert.equal(slow.killed, true);
+});
+
+test('dedupeWorkersBySession prefers live workers and prevents duplicate session workers', () => {
+  const deduped = dedupeWorkersBySession(
+    [
+      { key: 'ghost', sessionFile: 'D:\\PI\\a.jsonl', connection: 'closed' },
+      { key: 'live', sessionFile: 'd:\\pi\\a.jsonl', connection: 'connected' },
+      { key: 'other', sessionFile: 'D:\\PI\\b.jsonl', busy: true },
+    ],
+    { preferredKey: 'ghost' },
+  );
+  assert.equal(deduped.length, 2);
+  assert.equal(deduped.find((item) => item.sessionFile.toLowerCase().endsWith('a.jsonl')).key, 'live');
+
+  const bootDeduped = dedupeWorkersBySession(
+    [
+      { key: 'old', sessionFile: 'D:\\PI\\a.jsonl' },
+      { key: 'active', sessionFile: 'd:\\pi\\a.jsonl', busy: true },
+    ],
+    { preferredKey: 'active' },
+  );
+  assert.equal(bootDeduped.length, 1);
+  assert.equal(bootDeduped[0].key, 'active');
 });
