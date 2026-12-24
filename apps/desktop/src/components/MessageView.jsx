@@ -237,7 +237,6 @@ function StepRow({ step, defaultOpen }) {
   }, [defaultOpen]);
 
   if (step.kind === 'thought') {
-    const charCount = step.text.length;
     const preview = step.text.replace(/\s+/g, ' ').slice(0, 64);
     return (
       <details className="tool-row thought-row" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
@@ -247,7 +246,6 @@ function StepRow({ step, defaultOpen }) {
             {preview}
             {step.text.length > 64 ? '…' : ''}
           </span>
-          <span className="tool-meta">{tr('msg.chars', { count: charCount })}</span>
         </summary>
         <div className="tool-detail">
           <pre>{step.text}</pre>
