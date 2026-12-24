@@ -644,7 +644,7 @@ export const Message = memo(function Message({
 
         {text && (
           <div className={streaming ? 'streaming-prose-wrap' : undefined}>
-            <MarkdownContent text={text} />
+            <MarkdownContent text={text} streaming={Boolean(streaming)} />
             {streaming && <span className="stream-cursor" aria-hidden="true" />}
           </div>
         )}

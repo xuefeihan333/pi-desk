@@ -278,6 +278,8 @@ export function Composer({
   onChangeDraft,
   attachments = [],
   queuedMessages = [],
+  pendingModel = null,
+  pendingThinking = '',
   onAddAttachments,
   onRemoveAttachment,
   onNotify,
@@ -489,10 +491,16 @@ export function Composer({
     });
   }
 
-  const activeModelKey = current?.model ? `${current.model.provider}/${current.model.id}` : '';
-  const activeModelLabel = current?.model?.name || current?.model?.id || tr('composer.modelLabel');
-  const activeThinkKey = current?.thinkingLevel || 'off';
-  const activeThinkLabel = tr('composer.thinkingPrefix', { label: thinkingLabel(activeThinkKey, lang) });
+  const activeModelKey = pendingModel
+    ? `${pendingModel.provider}/${pendingModel.modelId}`
+    : current?.model
+      ? `${current.model.provider}/${current.model.id}`
+      : '';
+  const activeModelLabel = pendingModel
+    ? `${pendingModel.label || pendingModel.modelId}${tr('composer.nextTurnSuffix')}`
+    : current?.model?.name || current?.model?.id || tr('composer.modelLabel');
+  const activeThinkKey = pendingThinking || current?.thinkingLevel || 'off';
+  const activeThinkLabel = `${tr('composer.thinkingPrefix', { label: thinkingLabel(activeThinkKey, lang) })}${pendingThinking ? tr('composer.nextTurnSuffix') : ''}`;
   const canSend = Boolean(draft.trim() || attachments.length > 0);
 
   return (
@@ -640,8 +648,8 @@ export function Composer({
                 currentLabel={activeModelLabel}
                 options={modelOptions}
                 activeKey={activeModelKey}
-                disabled={busy || working}
-                onPick={(opt) => onSelectModel(opt.provider, opt.modelId)}
+                disabled={working || status !== 'connected'}
+                onPick={(opt) => onSelectModel(opt.provider, opt.modelId, opt.label)}
               />
             ) : current?.model ? (
               <span className="composer-chip">{activeModelLabel}</span>
@@ -654,7 +662,7 @@ export function Composer({
                 currentLabel={activeThinkLabel}
                 options={thinkingOptions}
                 activeKey={activeThinkKey}
-                disabled={busy || working}
+                disabled={working || status !== 'connected'}
                 onPick={(opt) => onSelectThinkingLevel(opt.level)}
               />
             ) : null}

@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { retryDesktopConnection } from './retry-action.mjs';
 import {
@@ -48,6 +48,8 @@ function App() {
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState([]);
   const [queuedBySession, setQueuedBySession] = useState({});
+  const [pendingModelBySession, setPendingModelBySession] = useState({});
+  const [pendingThinkingBySession, setPendingThinkingBySession] = useState({});
   const [settings, setSettings] = useState(false);
   const [skills, setSkills] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
@@ -140,6 +142,13 @@ function App() {
   const threadSearchRef = useRef();
   const sessionListEpoch = useRef(0);
   const streamFrame = useRef(0);
+  const streamTimer = useRef(0);
+  const streamLastFlushAt = useRef(0);
+  const pendingModelRef = useRef({});
+  const pendingThinkingRef = useRef({});
+  const busyRef = useRef(false);
+  const quoteHandlerRef = useRef();
+  const forkHandlerRef = useRef();
   const toastSeq = useRef(0);
   const toastTimers = useRef(new Map());
   const autoTitledSessions = useRef(new Set());
@@ -168,15 +177,57 @@ function App() {
     requestAnimationFrame(() => composerRef.current?.focus());
   }
 
+  function streamThrottleMs(msg) {
+    const content = Array.isArray(msg?.content) ? msg.content : [];
+    let len = 0;
+    for (const part of content) {
+      if (part?.type === 'text' && typeof part.text === 'string') len += part.text.length;
+      else if (part?.type === 'thinking' && typeof part.thinking === 'string') len += part.thinking.length;
+    }
+    if (len > 4000) return 140;
+    if (len > 1200) return 90;
+    return 50;
+  }
+
+  function flushStreamRender() {
+    if (streamTimer.current) {
+      clearTimeout(streamTimer.current);
+      streamTimer.current = 0;
+    }
+    if (streamFrame.current) {
+      cancelAnimationFrame(streamFrame.current);
+      streamFrame.current = 0;
+    }
+    streamLastFlushAt.current = performance.now();
+    if (stream.current) setPartial(stream.current);
+  }
+
   function queueStreamRender() {
-    if (streamFrame.current) return;
+    if (streamTimer.current || streamFrame.current) return;
+    const interval = streamThrottleMs(stream.current);
+    const elapsed = performance.now() - streamLastFlushAt.current;
+    const delay = Math.max(0, interval - elapsed);
+    if (delay > 0) {
+      streamTimer.current = setTimeout(() => {
+        streamTimer.current = 0;
+        streamFrame.current = requestAnimationFrame(() => {
+          streamFrame.current = 0;
+          streamLastFlushAt.current = performance.now();
+          if (stream.current) setPartial(stream.current);
+        });
+      }, delay);
+      return;
+    }
     streamFrame.current = requestAnimationFrame(() => {
       streamFrame.current = 0;
+      streamLastFlushAt.current = performance.now();
       if (stream.current) setPartial(stream.current);
     });
   }
 
   function clearStream() {
+    if (streamTimer.current) clearTimeout(streamTimer.current);
+    streamTimer.current = 0;
     if (streamFrame.current) cancelAnimationFrame(streamFrame.current);
     streamFrame.current = 0;
     stream.current = null;
@@ -213,6 +264,7 @@ function App() {
     setSwitching(false);
     setStatus(s.connection || 'connected');
     setBusy(Boolean(s.state?.isStreaming));
+    busyRef.current = Boolean(s.state?.isStreaming);
     setPendingResume(Boolean(s.pendingResume));
     setRequests(s.requests || []);
     setError(s.error || '');
@@ -611,17 +663,51 @@ function App() {
       }
       if (e.type === 'agent_start') {
         setBusy(true);
+        busyRef.current = true;
         setTurnStartedAt((old) => old || Date.now());
         setRetryAt(0);
         setPendingResume(false);
       }
       if (e.type === 'agent_settled') {
         setBusy(false);
+        busyRef.current = false;
         setTurnStartedAt(0);
         setPendingResume(false);
         setTools({});
         const settledKey = activeKeyRef.current;
         setQueuedBySession((old) => (old[settledKey]?.length ? { ...old, [settledKey]: [] } : old));
+        const nextModel = pendingModelRef.current[settledKey];
+        const nextThinking = pendingThinkingRef.current[settledKey];
+        if (nextModel || nextThinking) {
+          delete pendingModelRef.current[settledKey];
+          delete pendingThinkingRef.current[settledKey];
+          setPendingModelBySession((old) => {
+            if (!old[settledKey]) return old;
+            const copy = { ...old };
+            delete copy[settledKey];
+            return copy;
+          });
+          setPendingThinkingBySession((old) => {
+            if (!old[settledKey]) return old;
+            const copy = { ...old };
+            delete copy[settledKey];
+            return copy;
+          });
+          void (async () => {
+            try {
+              if (nextModel) {
+                await cmd('set_model', { sessionKey: settledKey, provider: nextModel.provider, modelId: nextModel.modelId });
+                if (settledKey === activeKeyRef.current) {
+                  const result = await cmd('get_available_thinking_levels', { sessionKey: settledKey });
+                  setLevels(result.levels);
+                }
+              }
+              if (nextThinking) {
+                await cmd('set_thinking_level', { sessionKey: settledKey, level: nextThinking });
+              }
+            } catch {}
+          })();
+        }
         void api
           .invoke('snapshot', { sessionKey: settledKey })
           .then((next) => {
@@ -684,9 +770,12 @@ function App() {
         if (u.type === 'text_end' || u.type === 'thinking_end') {
           const kind = u.type === 'text_end' ? 'text' : 'thinking';
           next.content[index] = { type: kind, [kind]: u.content };
+          stream.current = next;
+          flushStreamRender();
+        } else {
+          stream.current = next;
+          queueStreamRender();
         }
-        stream.current = next;
-        queueStreamRender();
       }
       if (e.type === 'tool_execution_start' || e.type === 'tool_execution_update' || e.type === 'tool_execution_end') {
         setTools((old) => ({ ...old, [e.toolCallId]: { ...old[e.toolCallId], ...e } }));
@@ -726,6 +815,7 @@ function App() {
 
     return () => {
       unsubscribe();
+      if (streamTimer.current) clearTimeout(streamTimer.current);
       if (streamFrame.current) cancelAnimationFrame(streamFrame.current);
     };
   }, []);
@@ -852,7 +942,15 @@ function App() {
     );
   }
 
-  async function selectModel(provider, modelId) {
+  async function selectModel(provider, modelId, label = '') {
+    const key = activeKeyRef.current;
+    if (busyRef.current) {
+      const displayName = label || models.find((m) => m.provider === provider && m.id === modelId)?.name || modelId;
+      pendingModelRef.current[key] = { provider, modelId, label: displayName };
+      setPendingModelBySession((old) => ({ ...old, [key]: { provider, modelId, label: displayName } }));
+      pushToast(tr('toast.modelQueued', { name: displayName }), 'ok');
+      return;
+    }
     await run(async () => {
       await cmd('set_model', { provider, modelId });
       const result = await cmd('get_available_thinking_levels');
@@ -861,6 +959,13 @@ function App() {
   }
 
   async function selectThinkingLevel(level) {
+    const key = activeKeyRef.current;
+    if (busyRef.current) {
+      pendingThinkingRef.current[key] = level;
+      setPendingThinkingBySession((old) => ({ ...old, [key]: level }));
+      pushToast(tr('toast.thinkingQueued', { label: level }), 'ok');
+      return;
+    }
     await run(() => cmd('set_thinking_level', { level }));
   }
 
@@ -1338,6 +1443,12 @@ function App() {
   }, [threadSearch, threadSearchOpen, transcript]);
   const activeMatchTranscriptIndex = threadMatches.length ? threadMatches[threadMatchIndex % threadMatches.length] : -1;
 
+  const stableQuote = useCallback((source) => quoteHandlerRef.current?.(source), []);
+  const stableFork = useCallback((id) => forkHandlerRef.current?.(id), []);
+  quoteHandlerRef.current = quoteText;
+  forkHandlerRef.current = forkMessage;
+  const threadMatchSet = useMemo(() => new Set(threadMatches), [threadMatches]);
+
   useEffect(() => {
     setThreadMatchIndex(0);
   }, [threadSearch, activeKey]);
@@ -1357,34 +1468,39 @@ function App() {
       CSS.highlights.delete('pi-search-active');
       return undefined;
     }
-    const otherRanges = [];
-    const activeRanges = [];
-    const activeEl =
-      activeMatchTranscriptIndex >= 0
-        ? root.querySelector(`[data-message-index="${activeMatchTranscriptIndex}"]`)
-        : null;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      const parent = node.parentElement;
-      if (parent && parent.closest('.message-actions, .stream-cursor')) continue;
-      const text = node.nodeValue || '';
-      const lower = text.toLowerCase();
-      let idx = lower.indexOf(q);
-      while (idx !== -1) {
-        const range = document.createRange();
-        range.setStart(node, idx);
-        range.setEnd(node, idx + q.length);
-        if (activeEl && activeEl.contains(node)) activeRanges.push(range);
-        else otherRanges.push(range);
-        idx = lower.indexOf(q, idx + q.length);
+    const runHighlight = () => {
+      const otherRanges = [];
+      const activeRanges = [];
+      const activeEl =
+        activeMatchTranscriptIndex >= 0
+          ? root.querySelector(`[data-message-index="${activeMatchTranscriptIndex}"]`)
+          : null;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const parent = node.parentElement;
+        if (parent && parent.closest('.message-actions, .stream-cursor')) continue;
+        const text = node.nodeValue || '';
+        const lower = text.toLowerCase();
+        let idx = lower.indexOf(q);
+        while (idx !== -1) {
+          const range = document.createRange();
+          range.setStart(node, idx);
+          range.setEnd(node, idx + q.length);
+          if (activeEl && activeEl.contains(node)) activeRanges.push(range);
+          else otherRanges.push(range);
+          idx = lower.indexOf(q, idx + q.length);
+        }
       }
-    }
-    if (otherRanges.length) CSS.highlights.set('pi-search', new Highlight(...otherRanges));
-    else CSS.highlights.delete('pi-search');
-    if (activeRanges.length) CSS.highlights.set('pi-search-active', new Highlight(...activeRanges));
-    else CSS.highlights.delete('pi-search-active');
+      if (otherRanges.length) CSS.highlights.set('pi-search', new Highlight(...otherRanges));
+      else CSS.highlights.delete('pi-search');
+      if (activeRanges.length) CSS.highlights.set('pi-search-active', new Highlight(...activeRanges));
+      else CSS.highlights.delete('pi-search-active');
+    };
+    const timer = partial ? setTimeout(runHighlight, 200) : 0;
+    if (!partial) runHighlight();
     return () => {
+      if (timer) clearTimeout(timer);
       CSS.highlights.delete('pi-search');
       CSS.highlights.delete('pi-search-active');
     };
@@ -1719,11 +1835,11 @@ function App() {
                     processOpen={processOpen}
                     searchHitInProcess={processMatchSet.has(index)}
                     messageIndex={index}
-                    searchMatch={threadMatches.includes(index)}
+                    searchMatch={threadMatchSet.has(index)}
                     highlighted={activeMatchTranscriptIndex === index}
                     isLast={index === settledTranscript.length - 1 && !liveTurn}
-                    onQuote={quoteText}
-                    onFork={!busy && !working && status === 'connected' ? (id) => void forkMessage(id) : undefined}
+                    onQuote={stableQuote}
+                    onFork={!busy && !working && status === 'connected' ? stableFork : undefined}
                   />
                 ))}
                 {liveTurn && (
@@ -1767,6 +1883,8 @@ function App() {
               }}
               attachments={attachments}
               queuedMessages={queuedBySession[activeKey] || []}
+              pendingModel={pendingModelBySession[activeKey] || null}
+              pendingThinking={pendingThinkingBySession[activeKey] || ''}
               onAddAttachments={(items) => setAttachments((old) => [...old, ...items].slice(0, 5))}
               onRemoveAttachment={(id) => setAttachments((old) => old.filter((item) => item.id !== id))}
               onNotify={pushToast}
@@ -1781,7 +1899,7 @@ function App() {
               compacting={compacting}
               retryAt={retryAt}
               status={status}
-              onSelectModel={(provider, modelId) => void selectModel(provider, modelId)}
+              onSelectModel={(provider, modelId, label) => void selectModel(provider, modelId, label)}
               onSelectThinkingLevel={(level) => void selectThinkingLevel(level)}
               onSend={(steer) => void send(steer)}
               onAbort={() => void abortRun()}

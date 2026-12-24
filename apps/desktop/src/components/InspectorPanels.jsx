@@ -107,7 +107,7 @@ export function InspectorPanels({
                 {tr('settings.model')}
                 <select
                   aria-label={tr('settings.model')}
-                  disabled={busy || working}
+                  disabled={working || status !== 'connected'}
                   value={current?.model ? JSON.stringify([current.model.provider, current.model.id]) : ''}
                   onChange={(e) => {
                     const [provider, modelId] = JSON.parse(e.target.value);
@@ -128,7 +128,7 @@ export function InspectorPanels({
                 {tr('settings.thinking')}
                 <select
                   aria-label={tr('settings.thinking')}
-                  disabled={busy || working}
+                  disabled={working || status !== 'connected'}
                   value={current?.thinkingLevel || 'off'}
                   onChange={(e) => onSelectThinkingLevel(e.target.value)}
                 >

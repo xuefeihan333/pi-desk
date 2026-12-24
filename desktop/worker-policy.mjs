@@ -168,17 +168,27 @@ export async function executeResumeTaskTx({ worker, sendPrompt, save, publishSna
   worker.resuming = true;
   const prevPending = Boolean(worker.pendingResume);
   const prevResumeTask = Boolean(worker.resumeTask);
+  let accepted = false;
   try {
     await sendPrompt();
+    accepted = true;
     worker.pendingResume = false;
     worker.resumeTask = false;
     save?.();
-    return await publishSnapshot();
   } catch (error) {
-    worker.pendingResume = prevPending || true;
-    worker.resumeTask = prevResumeTask || true;
-    save?.();
+    if (!accepted) {
+      worker.pendingResume = prevPending || true;
+      worker.resumeTask = prevResumeTask || true;
+      save?.();
+      worker.resuming = false;
+      throw error;
+    }
+    // Prompt was already accepted by Pi; do not re-arm pendingResume if save() fails.
+    worker.resuming = false;
     throw error;
+  }
+  try {
+    return await publishSnapshot();
   } finally {
     worker.resuming = false;
   }

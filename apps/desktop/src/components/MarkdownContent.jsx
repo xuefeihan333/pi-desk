@@ -94,10 +94,36 @@ const MARKDOWN_COMPONENTS = {
   },
 };
 
-export const MarkdownContent = memo(function MarkdownContent({ text }) {
+const STREAMING_MARKDOWN_COMPONENTS = {
+  ...MARKDOWN_COMPONENTS,
+  pre({ children }) {
+    const child = Array.isArray(children) ? children[0] : children;
+    if (child && typeof child === 'object' && child.props) {
+      const className = child.props.className || '';
+      const langMatch = /language-([^\s]+)/.exec(className);
+      const raw = extractCodeText(child.props.children).replace(/\n$/, '');
+      return (
+        <div className="code-block wrapped">
+          <div className="code-header">
+            <span className="code-lang">{normalizeLanguage(langMatch ? langMatch[1] : '') || 'text'}</span>
+          </div>
+          <pre>
+            <code>{raw}</code>
+          </pre>
+        </div>
+      );
+    }
+    return <pre>{children}</pre>;
+  },
+};
+
+export const MarkdownContent = memo(function MarkdownContent({ text, streaming = false }) {
   return (
     <div className="prose">
-      <Markdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
+      <Markdown
+        remarkPlugins={REMARK_PLUGINS}
+        components={streaming ? STREAMING_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}
+      >
         {text}
       </Markdown>
     </div>

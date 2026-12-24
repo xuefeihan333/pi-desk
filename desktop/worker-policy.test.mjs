@@ -200,6 +200,23 @@ test('executeResumeTaskTx prevents concurrent double submit and keeps pending st
   assert.equal(worker.pendingResume, false);
   assert.equal(worker.resumeTask, false);
   assert.ok(saved >= 2);
+
+  // If sendPrompt succeeded but publishSnapshot fails, pendingResume must STAY false.
+  worker.pendingResume = true;
+  worker.resumeTask = true;
+  await assert.rejects(
+    () =>
+      executeResumeTaskTx({
+        worker,
+        sendPrompt: async () => {},
+        save: () => { saved += 1; },
+        publishSnapshot: async () => { throw new Error('SNAPSHOT_FAIL'); },
+      }),
+    /SNAPSHOT_FAIL/,
+  );
+  assert.equal(worker.pendingResume, false);
+  assert.equal(worker.resumeTask, false);
+  assert.equal(worker.resuming, false);
 });
 
 test('runBoundedChildProcess enforces byte limit, timeout, and single-settle guard', async () => {

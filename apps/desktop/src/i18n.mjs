@@ -141,6 +141,7 @@ const MESSAGES = {
     'composer.steerLabel': '插话',
     'composer.steerHint': '立即调整方向',
     'composer.queueHint': '等当前回复完成后追加',
+    'composer.nextTurnSuffix': ' · 下轮',
     'composer.compacting': '正在压缩上下文以释放空间…',
     'composer.usageLabel': '上下文用量',
     'composer.usageTitle': '上下文与配额',
@@ -305,6 +306,8 @@ const MESSAGES = {
     'toast.diagnosticsCopied': '已复制诊断信息',
     'toast.branchSwitched': '已切换至所选分支节点',
     'toast.branchSummarized': '已总结并切换分支',
+    'toast.modelQueued': '已设为下轮生效：{name}',
+    'toast.thinkingQueued': '思考深度已设为下轮生效：{label}',
 
     'think.off': '关闭',
     'think.none': '关闭',
@@ -492,6 +495,7 @@ const MESSAGES = {
     'composer.steerLabel': 'Steer',
     'composer.steerHint': 'Redirect the current turn immediately',
     'composer.queueHint': 'Send right after the current turn finishes',
+    'composer.nextTurnSuffix': ' · next',
     'composer.compacting': 'Compacting context to free up space…',
     'composer.usageLabel': 'Context usage',
     'composer.usageTitle': 'Context & Quotas',
@@ -656,6 +660,8 @@ const MESSAGES = {
     'toast.diagnosticsCopied': 'Diagnostics copied',
     'toast.branchSwitched': 'Switched to branch node',
     'toast.branchSummarized': 'Summarized and switched branch',
+    'toast.modelQueued': 'Will switch model next turn: {name}',
+    'toast.thinkingQueued': 'Thinking next turn: {label}',
 
     'think.off': 'Off',
     'think.none': 'Off',
