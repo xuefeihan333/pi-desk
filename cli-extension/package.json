@@ -1,5 +1,5 @@
 {
-  "name": "pi-desk",
+  "name": "pi-desk-cli",
   "version": "0.1.0",
   "description": "Launch PI Desk (lightweight Windows desktop client for Pi) from inside the Pi CLI via /desk",
   "keywords": [

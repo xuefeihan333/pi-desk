@@ -59,7 +59,7 @@ The unpacked app is written to `release\win-unpacked\`.
 
 Because `pi.dev/packages` only indexes npm Pi packages (extensions, skills, prompts, themes), this repository also includes a zero-dependency companion extension at [`cli-extension/`](./cli-extension):
 
-- Install (once published to npm): `pi install npm:pi-desk`
+- Install (once published to npm): `pi install npm:pi-desk-cli`
 - Usage: set `PI_DESK_PATH` (or place `PI Desk.exe` in `%LOCALAPPDATA%\Programs\PI Desk\`) and run `/desk` inside any Pi CLI session to open it in PI Desk via `--session <path>`.
 - Publish to npm (automatically indexed on `pi.dev/packages`):
   ```powershell

@@ -1,4 +1,4 @@
-# pi-desk
+# pi-desk-cli
 
 Companion [Pi Coding Agent](https://pi.dev) CLI extension that adds a `/desk` command to launch **[PI Desk](https://github.com/xuefeihan333/pi-desk)** (the lightweight Windows desktop client) and open the current session directly.
 
@@ -7,7 +7,7 @@ Companion [Pi Coding Agent](https://pi.dev) CLI extension that adds a `/desk` co
 ## Install
 
 ```bash
-pi install npm:pi-desk
+pi install npm:pi-desk-cli
 ```
 
 ## Usage
@@ -24,7 +24,7 @@ PI Desk opens with `--session <current-session.jsonl>` so you can continue the s
 
 ## 中文说明
 
-- 安装：`pi install npm:pi-desk`
+- 安装：`pi install npm:pi-desk-cli`
 - 将 `PI Desk.exe` 放到 `%LOCALAPPDATA%\Programs\PI Desk\PI Desk.exe`，或设置环境变量 `PI_DESK_PATH` 指向 `PI Desk.exe` 完整路径。
 - 在 Pi CLI 会话里输入 `/desk`，即可直接用 PI Desk 打开当前会话。
 
@@ -37,5 +37,3 @@ cd cli-extension
 npm login
 npm publish
 ```
-
-If the unscoped name `pi-desk` is already taken on npm, change `"name"` in `package.json` to `"@<your-npm-user>/pi-desk"` and run `npm publish --access public`.

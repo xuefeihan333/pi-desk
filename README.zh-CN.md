@@ -59,6 +59,7 @@ pnpm exec electron-builder --win dir
 
 由于 `pi.dev/packages` 只索引 npm 上的 Pi 包（扩展 / 技能 / 提示词 / 主题），不直接收录独立桌面 `.exe`，仓库额外提供了零依赖的配套扩展 [`cli-extension/`](./cli-extension)（与 `pi-gpui` 做法一致）：
 
+- 安装（发布到 npm 后）：`pi install npm:pi-desk-cli`
 - 使用方法：把 `PI Desk.exe` 放到 `%LOCALAPPDATA%\Programs\PI Desk\`（或设置环境变量 `PI_DESK_PATH`），在 Pi CLI 中执行 `/desk` 即可通过 `--session <路径>` 用 PI Desk 打开当前会话。
 - 发布到 npm（含 `"pi-package"` 关键词与 `"pi"` 字段，会被 `pi.dev/packages` 自动索引）：
   ```powershell
@@ -66,7 +67,6 @@ pnpm exec electron-builder --win dir
   npm login
   npm publish
   ```
-  如果 `pi-desk` 包名已被占用，可改成 `"@你的npm用户名/pi-desk"` 后执行 `npm publish --access public`。
 
 ## 当前限制
 
