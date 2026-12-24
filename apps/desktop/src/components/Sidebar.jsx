@@ -87,36 +87,42 @@ export function Sidebar({
     const workspaceLabel = showWorkspaceTag ? s.cwd.split(/[\\/]/).filter(Boolean).pop() || s.cwd : '';
     const canReleaseWorker =
       !isCurrent && s.connection === 'connected' && !s.busy && !s.hasPendingInput && typeof onCloseWorker === 'function';
+    const fullTitle = s.name || s.firstMessage || tr('sidebar.newTitle');
+    const tooltipParts = [fullTitle];
+    if (s.error) tooltipParts.push(s.error);
+    if (showWorkspaceTag && s.cwd) tooltipParts.push(s.cwd);
+    const stateTone =
+      stateCode === 'reconnecting' || stateCode === 'pendingResume'
+        ? 'retry'
+        : stateCode === 'offline'
+          ? 'offline'
+          : stateCode === 'needsInput'
+            ? 'input'
+            : stateCode === 'running'
+              ? 'running'
+              : '';
     return (
       <div key={s.path} className={`session-row ${isCurrent ? 'active' : ''}`}>
         <button
-          title={s.error || (showWorkspaceTag ? s.cwd : undefined)}
+          title={tooltipParts.join('\n')}
           className="session-open"
           onClick={() => onSwitchSession(s)}
           onDoubleClick={() => onRenameSession?.(s)}
           aria-current={s.path === current?.sessionFile ? 'page' : undefined}
         >
-          <span>{s.name || s.firstMessage || tr('sidebar.newTitle')}</span>
-          <small>
+          <span className="session-title-line">{fullTitle}</span>
+          <small className="session-meta-line">
             {stateLabel && (
-              <span
-                className={`session-state ${
-                  stateCode === 'reconnecting' || stateCode === 'pendingResume'
-                    ? 'retry'
-                    : stateCode === 'offline'
-                      ? 'offline'
-                      : stateCode === 'needsInput'
-                        ? 'input'
-                        : ''
-                }`}
-              >
-                {stateLabel} ·{' '}
+              <span className={`session-state ${stateTone}`}>
+                <span className="session-status-dot" aria-hidden="true" />
+                {stateLabel}
               </span>
             )}
             {workspaceLabel && <span className="session-cwd-tag">{workspaceLabel}</span>}
-            {workspaceLabel && ' · '}
-            {s.modified ? new Date(s.modified).toLocaleDateString(dateLocale, { month: 'short', day: 'numeric' }) + ' · ' : ''}
-            {tr('sidebar.msgCount', { count: s.messageCount ?? 0 })}
+            {s.modified && (
+              <span>{new Date(s.modified).toLocaleDateString(dateLocale, { month: 'short', day: 'numeric' })}</span>
+            )}
+            <span>{tr('sidebar.msgCount', { count: s.messageCount ?? 0 })}</span>
           </small>
         </button>
         <div className="session-actions">

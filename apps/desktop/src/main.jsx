@@ -2025,14 +2025,13 @@ function App() {
                 {messages.length > 0 && (
                   <button
                     type="button"
-                    className="auto-rename-btn"
+                    className={`auto-rename-btn ${autoRenaming ? 'busy' : ''}`}
                     aria-label={tr('header.autoRename')}
-                    title={tr('header.autoRenameTitle')}
+                    title={autoRenaming ? tr('header.autoRenaming') : tr('header.autoRenameTitle')}
                     disabled={autoRenaming || working || !current?.sessionFile || status !== 'connected'}
                     onClick={() => void autoRenameSession()}
                   >
-                    <SparkleIcon size={12} />
-                    <span className="auto-rename-label">{autoRenaming ? tr('header.autoRenaming') : tr('header.autoRename')}</span>
+                    <SparkleIcon size={13} />
                   </button>
                 )}
               </div>
