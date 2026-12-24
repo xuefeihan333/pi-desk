@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { thinkingLabel } from '../process-display.mjs';
 import { useI18n } from '../i18n-context.jsx';
 
@@ -25,13 +25,27 @@ export function CommandPalette({
   const { lang, tr } = useI18n();
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const dialogRef = useRef(null);
+  const returnFocusRef = useRef(null);
 
   useEffect(() => {
     if (open) {
+      returnFocusRef.current = document.activeElement;
       setQuery('');
       setSelectedIndex(0);
+      return () => {
+        const target = returnFocusRef.current;
+        if (target instanceof HTMLElement && target.isConnected) target.focus();
+      };
     }
+    return undefined;
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = document.getElementById(`palette-opt-${selectedIndex}`);
+    el?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, selectedIndex]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -181,7 +195,28 @@ export function CommandPalette({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <section className="command-palette" role="dialog" aria-modal="true" aria-label={tr('palette.label')}>
+      <section
+        ref={dialogRef}
+        className="command-palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label={tr('palette.label')}
+        onKeyDown={(e) => {
+          if (e.key === 'Tab') {
+            const focusable = dialogRef.current?.querySelectorAll('input:not(:disabled), button:not(:disabled)');
+            if (!focusable?.length) return;
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (e.shiftKey && document.activeElement === first) {
+              e.preventDefault();
+              last.focus();
+            } else if (!e.shiftKey && document.activeElement === last) {
+              e.preventDefault();
+              first.focus();
+            }
+          }
+        }}
+      >
         <div className="palette-search">
           <span>⌕</span>
           <input
@@ -189,6 +224,7 @@ export function CommandPalette({
             role="combobox"
             aria-expanded="true"
             aria-controls="palette-options"
+            aria-activedescendant={actions[selectedIndex] ? `palette-opt-${selectedIndex}` : undefined}
             aria-label={tr('palette.label')}
             placeholder={tr('palette.placeholder')}
             value={query}
@@ -218,6 +254,8 @@ export function CommandPalette({
           {actions.map((item, index) => (
             <button
               key={item.id}
+              id={`palette-opt-${index}`}
+              type="button"
               role="option"
               aria-selected={index === selectedIndex}
               className={index === selectedIndex ? 'selected' : ''}

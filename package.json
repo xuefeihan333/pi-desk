@@ -1,6 +1,6 @@
 {
   "name": "pi-desk",
-  "version": "0.1.0-alpha.12",
+  "version": "0.1.0-alpha.13",
   "description": "Lightweight Windows desktop client for the native Pi Coding Agent CLI",
   "main": "desktop/main.mjs",
   "private": true,

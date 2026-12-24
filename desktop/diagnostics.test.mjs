@@ -6,11 +6,18 @@ import { join } from 'node:path';
 import { createDiagnosticsLogger, redactSecrets } from './diagnostics.mjs';
 
 test('redactSecrets masks API keys, bearer tokens, and key=value secrets', () => {
-  const raw = 'error sk-1234567890abcdef1234 Bearer eyJhbGciOiJIUzI1NiJ9 api_key=mysecretvalue';
+  const raw =
+    'error sk-1234567890abcdef1234 sk-ant-api03-abcdef123456 ghp_1234567890abcdef1234 AIzaSy1234567890abcdefghij npm_1234567890abcdefghij Bearer eyJhbGciOiJIUzI1NiJ9 api_key=mysecretvalue https://example.com/?token=querysecret&ok=1';
   const clean = redactSecrets(raw);
   assert.doesNotMatch(clean, /sk-1234567890abcdef1234/);
+  assert.doesNotMatch(clean, /sk-ant-api03-abcdef123456/);
+  assert.doesNotMatch(clean, /ghp_1234567890abcdef1234/);
+  assert.doesNotMatch(clean, /AIzaSy1234567890abcdefghij/);
+  assert.doesNotMatch(clean, /npm_1234567890abcdefghij/);
   assert.doesNotMatch(clean, /eyJhbGciOiJIUzI1NiJ9/);
   assert.doesNotMatch(clean, /mysecretvalue/);
+  assert.doesNotMatch(clean, /querysecret/);
+  assert.match(clean, /ok=1/);
   assert.match(clean, /\[redacted-key\]/);
   assert.match(clean, /\[redacted-token\]/);
   assert.match(clean, /\[redacted\]/);

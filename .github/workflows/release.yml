@@ -65,6 +65,29 @@ jobs:
       - name: Package Windows app
         run: pnpm exec electron-builder --win dir
 
+      - name: Verify packaged artifacts manifest
+        shell: pwsh
+        run: |
+          $root = "release/win-unpacked"
+          $required = @(
+            "$root/PI Desk.exe",
+            "$root/resources/app.asar",
+            "$root/resources/app.asar.unpacked/desktop/sessions.mjs",
+            "$root/resources/app.asar.unpacked/desktop/icon.ico",
+            "$root/resources/app.asar.unpacked/extensions/pi-bridge.ts"
+          )
+          foreach ($item in $required) {
+            if (-not (Test-Path $item)) { throw "Missing required packaged file: $item" }
+          }
+          $unpacked = Get-ChildItem -Path "$root/resources/app.asar.unpacked" -Recurse -File |
+            ForEach-Object { $_.FullName.Replace((Resolve-Path "$root/resources/app.asar.unpacked").Path + '\', '') } |
+            Sort-Object
+          $expected = @('desktop\icon.ico', 'desktop\sessions.mjs', 'extensions\pi-bridge.ts')
+          if (($unpacked -join ',') -ne ($expected -join ',')) {
+            throw "Unexpected unpacked files: $($unpacked -join ', ')"
+          }
+          Write-Host "Artifact manifest verified: $($unpacked -join ', ')"
+
       - name: Create Windows zip archive
         shell: pwsh
         run: Compress-Archive -Path "release/win-unpacked/*" -DestinationPath "$env:RUNNER_TEMP/PI-Desk-Windows-x64.zip" -CompressionLevel Optimal

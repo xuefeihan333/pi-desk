@@ -1405,7 +1405,7 @@ function App() {
   const visibleNotices = useMemo(
     () =>
       Object.entries(notices)
-        .filter(([key]) => key !== 'harbor:usage' && key !== 'harbor:compatibility' && key !== 'harbor:version')
+        .filter(([key]) => key !== 'harbor:usage' && key !== 'harbor:compatibility' && key !== 'harbor:version' && key !== 'harbor:navigate')
         .flatMap(([key, value]) => {
           const lines = formatExtensionContent(value);
           return lines.length ? [[key, lines.join('\n')]] : [];

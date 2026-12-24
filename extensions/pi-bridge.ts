@@ -32,6 +32,10 @@ export default function (pi: any) {
 				if (!targetId) return "missing entry id";
 				await ctx.waitForIdle?.();
 				const result = await ctx.navigateTree(targetId, { summarize: mode === "summarize" });
+				const status = result?.cancelled ? "cancelled" : "done";
+				try {
+					ctx.ui?.setStatus?.("harbor:navigate", JSON.stringify({ targetId, status, at: Date.now() }));
+				} catch {}
 				return result?.cancelled ? "cancelled" : "handled";
 			},
 		});

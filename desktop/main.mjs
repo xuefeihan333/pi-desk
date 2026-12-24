@@ -50,8 +50,24 @@ app.setName('PI');
 if (process.platform === 'win32') app.setAppUserModelId('com.pi.desktop-client');
 
 const diagnostics = createDiagnosticsLogger({ logDir: join(app.getPath('userData'), 'logs') });
+let fatalExiting = false;
 process.on('uncaughtException', (error) => {
   diagnostics.write('error', 'main', `uncaughtException: ${error?.stack || error?.message || error}`);
+  if (fatalExiting) return;
+  fatalExiting = true;
+  // Release owned session locks without persisting potentially inconsistent checkpoint state.
+  try {
+    for (const w of workers.values()) {
+      try { w.lock?.release(); } catch {}
+    }
+  } catch {}
+  try {
+    dialog.showErrorBox(
+      'PI Desk 遇到未捕获错误',
+      `应用需要退出以避免状态异常。\n\n${error?.message || String(error)}\n\n诊断日志：${diagnostics.logPath}`,
+    );
+  } catch {}
+  app.exit(1);
 });
 process.on('unhandledRejection', (reason) => {
   diagnostics.write('error', 'main', `unhandledRejection: ${reason?.stack || reason?.message || reason}`);
@@ -606,7 +622,20 @@ async function startWorker({
     worker.clock.advance();
     worker.lastActiveAt = Date.now();
     if (record.type === 'extension_ui_request') {
-      if (record.method === 'setStatus') worker.notices[record.statusKey] = record.statusText;
+      if (record.method === 'setStatus') {
+        if (record.statusKey === 'harbor:navigate') {
+          try {
+            const nav = JSON.parse(String(record.statusText || '{}'));
+            if (worker.navigateWaiter && (!worker.navigateWaiter.targetId || nav.targetId === worker.navigateWaiter.targetId)) {
+              const waiter = worker.navigateWaiter;
+              worker.navigateWaiter = null;
+              waiter.resolve(nav);
+            }
+          } catch {}
+        } else {
+          worker.notices[record.statusKey] = record.statusText;
+        }
+      }
       if (record.method === 'notify') worker.notices[record.id] = record.message;
       if (record.method === 'setWidget') worker.widgets[record.widgetKey] = record.widgetLines;
     }
@@ -1448,10 +1477,24 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
     const entryId = String(value.entryId || '').trim();
     if (!entryId || !/^[A-Za-z0-9_-]+$/.test(entryId)) throw new Error('无效的分支节点');
     const summarize = Boolean(value.summarize);
-    w.clock.advance();
-    await w.bridge.request('prompt', {
-      message: `/pi-navigate ${entryId}${summarize ? ' summarize' : ''}`,
+    let navTimer;
+    const navDone = new Promise((resolveNav) => {
+      w.navigateWaiter = { targetId: entryId, resolve: (payload) => { clearTimeout(navTimer); resolveNav(payload); } };
+      navTimer = setTimeout(() => {
+        if (w.navigateWaiter?.targetId === entryId) w.navigateWaiter = null;
+        resolveNav({ status: 'timeout' });
+      }, 15000);
     });
+    w.clock.advance();
+    try {
+      await w.bridge.request('prompt', {
+        message: `/pi-navigate ${entryId}${summarize ? ' summarize' : ''}`,
+      });
+      await navDone;
+    } finally {
+      clearTimeout(navTimer);
+      if (w.navigateWaiter?.targetId === entryId) w.navigateWaiter = null;
+    }
     sessionCache.invalidate();
     return publishSnapshot(w, { refreshMessages: true });
   }

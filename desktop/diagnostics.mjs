@@ -7,9 +7,13 @@ const MAX_DETAIL_LENGTH = 2000;
 
 export function redactSecrets(input) {
   return String(input ?? '')
-    .replace(/\b(sk-[A-Za-z0-9_-]{12,})\b/g, '[redacted-key]')
+    .replace(/\b(sk-(?:ant-|proj-|or-)?[A-Za-z0-9_-]{12,})\b/g, '[redacted-key]')
+    .replace(/\b(gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[redacted-key]')
+    .replace(/\b(AIza[0-9A-Za-z_-]{20,})\b/g, '[redacted-key]')
+    .replace(/\b(npm_[A-Za-z0-9]{20,})\b/g, '[redacted-token]')
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[redacted-token]')
-    .replace(/((?:api[_-]?key|token|secret|password)\s*[:=]\s*["']?)[^\s"',&}]+/gi, '$1[redacted]');
+    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password)\s*[:=]\s*["']?)[^\s"',&}]+/gi, '$1[redacted]')
+    .replace(/([?&](?:api[_-]?key|token|key|sig|signature)=)[^&\s"'#]+/gi, '$1[redacted]');
 }
 
 function sanitizeLine(detail) {
