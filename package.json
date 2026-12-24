@@ -21,7 +21,7 @@
   },
   "scripts": {
     "desktop:build": "pnpm --filter @pi/desktop-ui build",
-    "desktop:package": "pnpm desktop:build && electron-builder --win nsis dir",
+    "desktop:package": "pnpm desktop:build && electron-builder --win nsis dir --publish never",
     "desktop:test": "node --test \"desktop/*.test.mjs\" \"apps/desktop/src/*.test.mjs\""
   },
   "devDependencies": {
