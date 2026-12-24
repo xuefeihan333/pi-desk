@@ -114,3 +114,160 @@ export function sanitizeWindowBounds(bounds) {
     maximized: Boolean(bounds.maximized),
   };
 }
+
+/**
+ * Lock-first transactional session switch for an idle worker (#1).
+ * Acquires the target session lock BEFORE sending switch_session RPC so lock
+ * conflicts never mutate the idle worker or its CLI session. Releases the old
+ * lock only after the RPC succeeds and local state commits.
+ */
+export async function switchWorkerSessionTx({
+  worker,
+  targetFile,
+  acquireLock,
+  switchRpc,
+  onCommitted,
+  onPublish,
+}) {
+  let targetLock = null;
+  targetLock = acquireLock(targetFile);
+  let switched = false;
+  try {
+    const res = await switchRpc();
+    if (res?.cancelled) {
+      targetLock?.release();
+      return { reused: true, cancelled: true, snapshot: await onPublish() };
+    }
+    switched = true;
+    const previousLock = worker.lock;
+    worker.lock = targetLock;
+    worker.sessionFile = targetFile;
+    targetLock = null;
+    previousLock?.release();
+    await onCommitted?.(worker);
+    return { reused: true, cancelled: false, snapshot: await onPublish({ refreshMessages: true }) };
+  } catch (error) {
+    if (!switched) {
+      targetLock?.release();
+      return { reused: false, error };
+    }
+    // RPC already switched the CLI session; keep local lock/sessionFile aligned with CLI.
+    throw error;
+  }
+}
+
+/**
+ * Mutex-protected resume submission (#3).
+ * Prevents concurrent duplicate prompts and only clears pendingResume/resumeTask
+ * AFTER the CLI accepts the prompt; restores pending state on failure/disconnect.
+ */
+export async function executeResumeTaskTx({ worker, sendPrompt, save, publishSnapshot }) {
+  if (worker.connection !== 'connected') throw new Error('当前会话尚未连接');
+  if (worker.busy) throw new Error('当前会话正在运行');
+  if (worker.resuming) throw new Error('正在恢复任务，请稍候');
+  worker.resuming = true;
+  const prevPending = Boolean(worker.pendingResume);
+  const prevResumeTask = Boolean(worker.resumeTask);
+  try {
+    await sendPrompt();
+    worker.pendingResume = false;
+    worker.resumeTask = false;
+    save?.();
+    return await publishSnapshot();
+  } catch (error) {
+    worker.pendingResume = prevPending || true;
+    worker.resumeTask = prevResumeTask || true;
+    save?.();
+    throw error;
+  } finally {
+    worker.resuming = false;
+  }
+}
+
+export const DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024;
+
+/**
+ * Runs a spawned child process with a strict stdout+stderr byte cap, timeout,
+ * and single-settle guard so error/close/timeout never double-resolve (#6).
+ */
+export function runBoundedChildProcess(
+  child,
+  { timeoutMs = 20000, maxBytes = DEFAULT_MAX_OUTPUT_BYTES, stdinText = null, timeoutError = '操作超时', overflowError = '子进程输出超出限制' } = {},
+) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    let settled = false;
+    let totalBytes = 0;
+    const stdoutChunks = [];
+    const stderrChunks = [];
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.stdout?.removeListener('data', onStdout);
+      child.stderr?.removeListener('data', onStderr);
+      child.removeListener('error', onError);
+      child.removeListener('close', onClose);
+    };
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      rejectPromise(err);
+    };
+
+    const succeed = (value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolvePromise(value);
+    };
+
+    const onStdout = (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        try { child.kill('SIGKILL'); } catch {}
+        fail(new Error(overflowError));
+        return;
+      }
+      stdoutChunks.push(buf);
+    };
+
+    const onStderr = (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        try { child.kill('SIGKILL'); } catch {}
+        fail(new Error(overflowError));
+        return;
+      }
+      stderrChunks.push(buf);
+    };
+
+    const onError = (err) => fail(err);
+
+    const onClose = (code) => {
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8');
+      const stderr = Buffer.concat(stderrChunks).toString('utf8');
+      if (code !== 0) {
+        fail(new Error(stderr.trim() || `Pi 退出 (${code})`));
+        return;
+      }
+      succeed({ stdout, stderr, code });
+    };
+
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch {}
+      fail(new Error(timeoutError));
+    }, timeoutMs);
+
+    child.stdout?.on('data', onStdout);
+    child.stderr?.on('data', onStderr);
+    child.once('error', onError);
+    child.once('close', onClose);
+
+    if (stdinText !== null && child.stdin) {
+      child.stdin.end(stdinText, 'utf8');
+    }
+  });
+}

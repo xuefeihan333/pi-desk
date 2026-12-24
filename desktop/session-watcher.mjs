@@ -72,12 +72,27 @@ export function parseSessionFile(filePath) {
 /**
  * Watches a Pi `.jsonl` session file with both fs.watch and a lightweight stat poll
  * fallback (reliable on Windows when another process appends to an open file).
+ * Commits `lastSig` only after parsing succeeds; transient read failures are retried
+ * up to `maxRetries` times per signature without log spam (#5).
  */
-export function createSessionWatcher({ filePath, onUpdate, debounceMs = 250, pollMs = 1500 }) {
+export function createSessionWatcher({
+  filePath,
+  onUpdate,
+  onError = null,
+  parse = parseSessionFile,
+  debounceMs = 250,
+  pollMs = 1500,
+  retryDelayMs = 300,
+  maxRetries = 3,
+}) {
   let closed = false;
   let fsWatcher = null;
   let debounceTimer = null;
-  let lastSig = '';
+  let retryTimer = null;
+  let lastCommittedSig = '';
+  let failedSig = '';
+  let failedCount = 0;
+  let reportedErrorSig = '';
 
   const readSig = () => {
     try {
@@ -88,26 +103,66 @@ export function createSessionWatcher({ filePath, onUpdate, debounceMs = 250, pol
     }
   };
 
-  lastSig = readSig();
+  lastCommittedSig = readSig();
+
+  const reportErrorOnce = (sig, err) => {
+    if (!onError || reportedErrorSig === sig) return;
+    reportedErrorSig = sig;
+    try { onError(err); } catch {}
+  };
+
+  const attemptParse = (sig) => {
+    if (closed) return;
+    let parsed = null;
+    try {
+      parsed = parse(filePath);
+    } catch (err) {
+      reportErrorOnce(sig, err);
+    }
+    if (parsed) {
+      lastCommittedSig = sig;
+      failedSig = '';
+      failedCount = 0;
+      reportedErrorSig = '';
+      onUpdate(parsed);
+      return;
+    }
+    // Preserve lastCommittedSig so a transient read failure can be retried.
+    if (failedSig !== sig) {
+      failedSig = sig;
+      failedCount = 1;
+    } else {
+      failedCount += 1;
+    }
+    if (failedCount <= maxRetries) {
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        attemptParse(sig);
+      }, retryDelayMs);
+    } else {
+      reportErrorOnce(sig, new Error(`Failed to parse session file after ${maxRetries} retries`));
+    }
+  };
 
   const triggerCheck = () => {
     if (closed) return;
     const sig = readSig();
-    if (!sig || sig === lastSig) return;
-    lastSig = sig;
+    if (!sig || sig === lastCommittedSig) return;
+    if (sig === failedSig && (retryTimer || failedCount > maxRetries)) return;
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
-      if (closed) return;
-      const parsed = parseSessionFile(filePath);
-      if (parsed) onUpdate(parsed);
+      debounceTimer = null;
+      attemptParse(sig);
     }, debounceMs);
   };
 
   try {
     fsWatcher = watch(filePath, { persistent: false }, () => triggerCheck());
-    fsWatcher.on('error', () => {});
-  } catch {
+    fsWatcher.on('error', (err) => reportErrorOnce('watch', err));
+  } catch (err) {
     fsWatcher = null;
+    reportErrorOnce('watch-init', err);
   }
 
   const pollTimer = setInterval(triggerCheck, pollMs);
@@ -118,6 +173,7 @@ export function createSessionWatcher({ filePath, onUpdate, debounceMs = 250, pol
       if (closed) return;
       closed = true;
       if (debounceTimer) clearTimeout(debounceTimer);
+      if (retryTimer) clearTimeout(retryTimer);
       clearInterval(pollTimer);
       try {
         fsWatcher?.close();

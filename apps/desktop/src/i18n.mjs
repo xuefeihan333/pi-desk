@@ -88,6 +88,7 @@ const MESSAGES = {
 
     'welcome.title': '这次想完成什么？',
     'welcome.fallbackCwd': 'PI 本地会话',
+    'welcome.startersLabel': '快捷开场',
     'starter.1.label': '梳理项目结构',
     'starter.1.prompt': '帮我先快速梳理当前工作区的核心目录、技术栈和启动方式。',
     'starter.2.label': '排查并修复问题',
@@ -116,6 +117,7 @@ const MESSAGES = {
     'banner.closeError': '关闭错误',
 
     'composer.placeholder': '发消息给 PI… 支持 Ctrl+V 粘贴截图、输入 / 触发命令或拖入文件',
+    'composer.inputLabel': '消息输入框',
     'composer.placeholderDrag': '松开即可插入图片或文件路径…',
     'composer.attach': '添加图片附件',
     'composer.attachTitle': '添加图片或按 Ctrl+V 直接粘贴截图',
@@ -343,6 +345,12 @@ const MESSAGES = {
     'setup.failed': '安装未完成：{error}',
     'setup.allReady': 'Node.js 与 Pi CLI 均已满足要求，可以直接使用。',
     'setup.checking': '正在检测本机环境…',
+
+    'code.wrap': '换行',
+    'code.nowrap': '不换行',
+    'code.enableWrap': '开启自动换行',
+    'code.disableWrap': '关闭自动换行',
+    'code.copyLabel': '复制代码',
   },
   en: {
     'brand.subtitle': 'Local Desk',
@@ -431,6 +439,7 @@ const MESSAGES = {
 
     'welcome.title': 'What are we building today?',
     'welcome.fallbackCwd': 'Local Pi session',
+    'welcome.startersLabel': 'Starter prompts',
     'starter.1.label': 'Explore codebase',
     'starter.1.prompt': 'Briefly map out the core directories, stack, and how to run this workspace.',
     'starter.2.label': 'Debug an issue',
@@ -459,6 +468,7 @@ const MESSAGES = {
     'banner.closeError': 'Dismiss error',
 
     'composer.placeholder': 'Message PI… Ctrl+V to paste image, / for commands, or drop files',
+    'composer.inputLabel': 'Message input',
     'composer.placeholderDrag': 'Drop to attach images or insert file paths…',
     'composer.attach': 'Attach image',
     'composer.attachTitle': 'Attach image or press Ctrl+V to paste screenshot',
@@ -686,6 +696,12 @@ const MESSAGES = {
     'setup.failed': 'Install did not finish: {error}',
     'setup.allReady': 'Node.js and Pi CLI are both ready to use.',
     'setup.checking': 'Checking local environment…',
+
+    'code.wrap': 'Wrap',
+    'code.nowrap': 'No wrap',
+    'code.enableWrap': 'Enable word wrap',
+    'code.disableWrap': 'Disable word wrap',
+    'code.copyLabel': 'Copy code',
   },
 };
 

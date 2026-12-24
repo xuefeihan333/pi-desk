@@ -2,6 +2,7 @@ import React, { memo, useMemo, useState } from 'react';
 import Markdown from 'react-markdown';
 import { remarkGfmLite } from '../markdown-gfm.mjs';
 import { normalizeLanguage, tokenizeCode } from '../code-highlight.mjs';
+import { useI18n } from '../i18n-context.jsx';
 
 const REMARK_PLUGINS = [remarkGfmLite];
 
@@ -13,6 +14,7 @@ function extractCodeText(children) {
 }
 
 function CodeBlock({ language, code }) {
+  const { tr } = useI18n();
   const [copied, setCopied] = useState(false);
   const [wrapped, setWrapped] = useState(true);
   const normalized = normalizeLanguage(language);
@@ -34,17 +36,17 @@ function CodeBlock({ language, code }) {
             type="button"
             className="code-action-btn"
             onClick={() => setWrapped((v) => !v)}
-            title={wrapped ? '关闭自动换行' : '开启自动换行'}
+            title={wrapped ? tr('code.disableWrap') : tr('code.enableWrap')}
           >
-            {wrapped ? '不换行' : '换行'}
+            {wrapped ? tr('code.nowrap') : tr('code.wrap')}
           </button>
           <button
             type="button"
             className={`code-action-btn ${copied ? 'copied' : ''}`}
             onClick={handleCopy}
-            aria-label="复制代码"
+            aria-label={tr('code.copyLabel')}
           >
-            {copied ? '已复制' : '复制'}
+            {copied ? tr('common.copied') : tr('common.copy')}
           </button>
         </div>
       </div>

@@ -61,3 +61,65 @@ test('createSessionWatcher notifies when external process appends to jsonl file'
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('createSessionWatcher retries transient parse failure and recovers without losing update', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-watch-retry-'));
+  const file = join(dir, 'retry.jsonl');
+  writeFileSync(file, '{"type":"message","id":"m1","message":{"role":"user","content":"init"}}\n', 'utf8');
+  let calls = 0;
+  let received = null;
+  const watcher = createSessionWatcher({
+    filePath: file,
+    debounceMs: 20,
+    pollMs: 500,
+    retryDelayMs: 40,
+    maxRetries: 3,
+    parse: () => {
+      calls += 1;
+      if (calls === 1) return null;
+      return { messages: [{ role: 'user', content: 'recovered' }], sessionName: '', messageCount: 1 };
+    },
+    onUpdate: (data) => { received = data; },
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 30));
+    appendFileSync(file, '{"type":"message","id":"m2","message":{"role":"user","content":"new"}}\n', 'utf8');
+    await new Promise((r) => setTimeout(r, 260));
+    assert.ok(calls >= 2, 'should retry after transient failure');
+    assert.equal(received?.messages[0]?.content, 'recovered');
+  } finally {
+    watcher.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createSessionWatcher stops retrying after maxRetries and reports error once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-watch-err-'));
+  const file = join(dir, 'err.jsonl');
+  writeFileSync(file, 'a\n', 'utf8');
+  let calls = 0;
+  let errors = 0;
+  const watcher = createSessionWatcher({
+    filePath: file,
+    debounceMs: 15,
+    pollMs: 40,
+    retryDelayMs: 20,
+    maxRetries: 2,
+    parse: () => {
+      calls += 1;
+      return null;
+    },
+    onUpdate: () => {},
+    onError: () => { errors += 1; },
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 25));
+    appendFileSync(file, 'b\n', 'utf8');
+    await new Promise((r) => setTimeout(r, 260));
+    assert.equal(calls, 3, 'initial attempt + 2 retries');
+    assert.equal(errors, 1, 'should report error once per failed signature');
+  } finally {
+    watcher.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

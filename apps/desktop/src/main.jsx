@@ -1681,7 +1681,7 @@ function App() {
                   <div className="mark">π</div>
                   <h2>{tr('welcome.title')}</h2>
                   <p title={snapshot?.cwd || undefined}>{formatShortWorkspace(snapshot?.cwd, 2, lang)}</p>
-                  <div className="starter-chips" aria-label="Starters">
+                  <div className="starter-chips" aria-label={tr('welcome.startersLabel')}>
                     {[
                       [tr('starter.1.label'), tr('starter.1.prompt')],
                       [tr('starter.2.label'), tr('starter.2.prompt')],

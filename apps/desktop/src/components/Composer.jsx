@@ -584,7 +584,7 @@ export function Composer({
         )}
         <textarea
           ref={composerRef}
-          aria-label="Message"
+          aria-label={tr('composer.inputLabel')}
           value={draft}
           onChange={(e) => onChangeDraft(e.target.value)}
           onPaste={handlePaste}

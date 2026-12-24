@@ -28,10 +28,13 @@ import {
   DEFAULT_MAX_IDLE_WORKERS,
   DEFAULT_MAX_RECENT_WORKSPACES,
   createSessionCache,
+  executeResumeTaskTx,
   isExternalHttpUrl,
   recordRecentWorkspace,
+  runBoundedChildProcess,
   sanitizeWindowBounds,
   selectEvictableWorkers,
+  switchWorkerSessionTx,
 } from './worker-policy.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -156,52 +159,37 @@ async function generateSessionTitleWithPi(activeRuntime, { cwd: workCwd, model, 
   const systemPrompt =
     '你是一个对话标题生成器。根据下面的对话内容，生成一个准确、简洁的标题（中文6到14个字，英文3到6个词）。只输出标题本身，不要引号、句号、前缀或任何解释。';
   const modelArgs = model?.provider && model?.id ? ['--provider', model.provider, '--model', model.id] : [];
-  const runOnce = (extraArgs) =>
-    new Promise((resolvePromise, rejectPromise) => {
-      const child = spawn(
-        activeRuntime.nodePath,
-        [
-          activeRuntime.cliPath,
-          '-p',
-          '--no-session',
-          '--no-tools',
-          '--no-extensions',
-          '--no-mcp',
-          '--no-context-files',
-          ...extraArgs,
-          '--system-prompt',
-          systemPrompt,
-          ...modelArgs,
-        ],
-        {
-          cwd: workCwd,
-          env: { ...process.env, PI_CODING_AGENT_DIR: activeRuntime.agentDir },
-          stdio: ['pipe', 'pipe', 'pipe'],
-          windowsHide: true,
-        },
-      );
-      let stdout = '';
-      let stderr = '';
-      const timer = setTimeout(() => {
-        try { child.kill('SIGKILL'); } catch {}
-        rejectPromise(new Error('生成标题超时'));
-      }, 20000);
-      child.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
-      child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
-      child.once('error', (err) => {
-        clearTimeout(timer);
-        rejectPromise(err);
-      });
-      child.once('close', (code) => {
-        clearTimeout(timer);
-        if (code !== 0) {
-          rejectPromise(new Error(stderr.trim() || `Pi 退出 (${code})`));
-          return;
-        }
-        resolvePromise(cleanGeneratedTitle(stdout));
-      });
-      child.stdin.end(excerpt, 'utf8');
+  const runOnce = async (extraArgs) => {
+    const child = spawn(
+      activeRuntime.nodePath,
+      [
+        activeRuntime.cliPath,
+        '-p',
+        '--no-session',
+        '--no-tools',
+        '--no-extensions',
+        '--no-mcp',
+        '--no-context-files',
+        ...extraArgs,
+        '--system-prompt',
+        systemPrompt,
+        ...modelArgs,
+      ],
+      {
+        cwd: workCwd,
+        env: { ...process.env, PI_CODING_AGENT_DIR: activeRuntime.agentDir },
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      },
+    );
+    const { stdout } = await runBoundedChildProcess(child, {
+      timeoutMs: 20000,
+      stdinText: excerpt,
+      timeoutError: '生成标题超时',
+      overflowError: '标题子进程输出超出限制',
     });
+    return cleanGeneratedTitle(stdout);
+  };
   try {
     const name = await runOnce(['--thinking', 'off']);
     if (name) return name;
@@ -910,12 +898,49 @@ async function chooseWorkerSessionOnce(file) {
         sameSessionPath(w.cwd, cwd),
     );
     if (reusable) {
-      const outcome = await tryReuseIdleWorker(reusable, 'switch_session', { sessionPath: file }, async (w) => {
-        w.sessionFile = file;
-        lockWorker(w, file);
-        activeKey = w.key;
-      });
-      if (outcome.reused) return outcome.snapshot;
+      let timer;
+      reusable.suppressUiPrompts = true;
+      try {
+        const outcome = await switchWorkerSessionTx({
+          worker: reusable,
+          targetFile: resolve(file),
+          acquireLock: (target) =>
+            acquireSessionLock(join(runtime.agentDir, 'desktop-locks'), sessionKey(target), {
+              label: `PI · ${reusable.key}`,
+            }),
+          switchRpc: async () => {
+            reusable.clock.advance();
+            try {
+              return await Promise.race([
+                reusable.bridge.request('switch_session', { sessionPath: file }),
+                new Promise((_, reject) => {
+                  timer = setTimeout(() => reject(new Error('switch_session_timeout')), 10000);
+                }),
+              ]);
+            } finally {
+              clearTimeout(timer);
+            }
+          },
+          onCommitted: async (w) => {
+            w.messageCache = { messages: undefined, messageCount: undefined };
+            w.requests.clear();
+            w.notices = {};
+            w.widgets = {};
+            w.pendingResume = false;
+            w.resumeTask = false;
+            w.lastActiveAt = Date.now();
+            activeKey = w.key;
+            save();
+            evictIdleWorkers();
+          },
+          onPublish: (opts) => publishSnapshot(reusable, opts),
+        });
+        if (outcome.reused) return outcome.snapshot;
+        if (outcome.error?.name === 'SessionLockError') throw outcome.error;
+      } finally {
+        reusable.suppressUiPrompts = false;
+        reusable.suppressUiPromptsUntil = Date.now() + 800;
+      }
     }
     return startWorker({ sessionFile: file, cwd });
   }
@@ -1372,16 +1397,17 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
 
   if (method === 'resume_task') {
     const w = getWorker(value.sessionKey);
-    if (w.connection !== 'connected') throw new Error('当前会话尚未连接');
-    if (w.busy) throw new Error('当前会话正在运行');
-    w.pendingResume = false;
-    w.resumeTask = false;
-    save();
-    w.clock.advance();
-    await w.bridge.request('prompt', {
-      message: '继续上一次中断的任务，先检查已经完成的步骤与工具结果，避免重复执行。',
+    return executeResumeTaskTx({
+      worker: w,
+      sendPrompt: () => {
+        w.clock.advance();
+        return w.bridge.request('prompt', {
+          message: '继续上一次中断的任务，先检查已经完成的步骤与工具结果，避免重复执行。',
+        });
+      },
+      save,
+      publishSnapshot: () => publishSnapshot(w),
     });
-    return publishSnapshot(w);
   }
 
   if (method === 'dismiss_resume') {

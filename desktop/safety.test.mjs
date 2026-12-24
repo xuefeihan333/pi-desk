@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLineReader, DEFAULT_MAX_LINE } from './safe-lines.mjs';
@@ -186,4 +186,32 @@ test('capability-based compatibility accepts newer Pi 1.x after handshake and de
   assert.equal(degraded.level, 'degraded');
   assert.match(degraded.message, /get_state/);
   assert.equal(resolveRuntimeCompatibility('2.0.0', { handshakeOk: true }).ok, false);
+});
+
+test('会话锁：死亡 PID 遗留的 guard 目录可安全恢复，无 owner 信息的 guard 会返回明确诊断', () => {
+  const d = dir(), locks = join(d, 'locks'), f = join(d, 'session.jsonl');
+  try {
+    writeFileSync(f, '');
+    const initial = acquireSessionLock(locks, f, { owner: 999999, label: 'dead' });
+    const guardDir = `${initial.path}.guard`;
+    // Simulate a crashed process that left a guard directory with dead PID owner metadata.
+    mkdirSync(guardDir, { recursive: true });
+    writeFileSync(join(guardDir, 'owner.json'), JSON.stringify({ pid: 999998, token: 'stale-tok', at: Date.now() }), 'utf8');
+    const recovered = acquireSessionLock(locks, f, { owner: process.pid, label: 'new' });
+    assert.equal(existsSync(guardDir), false);
+    recovered.release();
+
+    // Simulate a live process holding the guard.
+    mkdirSync(guardDir, { recursive: true });
+    writeFileSync(join(guardDir, 'owner.json'), JSON.stringify({ pid: process.pid, token: 'live-tok', at: Date.now() }), 'utf8');
+    assert.throws(() => acquireSessionLock(locks, f, { label: 'other' }), /正在被进程/);
+    assert.equal(existsSync(guardDir), true);
+
+    // Simulate crash window where mkdir succeeded but owner.json was never written.
+    rmSync(join(guardDir, 'owner.json'), { force: true });
+    assert.throws(() => acquireSessionLock(locks, f, { label: 'other' }), /手动删除/);
+    rmSync(guardDir, { recursive: true, force: true });
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
 });

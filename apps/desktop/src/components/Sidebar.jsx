@@ -156,7 +156,7 @@ export function Sidebar({
   }
 
   return (
-    <aside className={collapsed ? 'collapsed' : ''} aria-hidden={collapsed || undefined}>
+    <aside className={collapsed ? 'collapsed' : ''} aria-hidden={collapsed || undefined} inert={collapsed}>
       <div className="brand">
         <b>π</b>
         <span>
