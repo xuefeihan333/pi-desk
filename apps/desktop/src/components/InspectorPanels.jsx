@@ -60,6 +60,46 @@ export function InspectorPanels({
           </div>
 
           <div className="settings-group">
+            <div className="settings-group-title">{tr('settings.groupAppearance')}</div>
+            <div className="theme-segmented" role="radiogroup" aria-label={tr('settings.groupAppearance')}>
+              {[
+                ['light', tr('settings.themeLight')],
+                ['dark', tr('settings.themeDark')],
+                ['system', tr('settings.themeSystem')],
+              ].map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={paletteTheme === value}
+                  className={paletteTheme === value ? 'active' : ''}
+                  onClick={() => onSelectTheme(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="settings-sublabel">{tr('settings.language')}</div>
+            <div className="theme-segmented lang-segmented" role="radiogroup" aria-label={tr('settings.language')}>
+              {[
+                ['zh', '中文'],
+                ['en', 'English'],
+              ].map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={lang === value}
+                  className={lang === value ? 'active' : ''}
+                  onClick={() => setLang(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="settings-group">
             <div className="settings-group-title">{tr('settings.groupModel')}</div>
             <div className="config-row">
               <label>
@@ -177,46 +217,6 @@ export function InspectorPanels({
               <button disabled={busy || working} onClick={() => onOpenCli(true)}>
                 {tr('settings.handoffCli')}
               </button>
-            </div>
-          </div>
-
-          <div className="settings-group">
-            <div className="settings-group-title">{tr('settings.groupAppearance')}</div>
-            <div className="theme-segmented" role="radiogroup" aria-label={tr('settings.groupAppearance')}>
-              {[
-                ['light', tr('settings.themeLight')],
-                ['dark', tr('settings.themeDark')],
-                ['system', tr('settings.themeSystem')],
-              ].map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-checked={paletteTheme === value}
-                  className={paletteTheme === value ? 'active' : ''}
-                  onClick={() => onSelectTheme(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="settings-sublabel">{tr('settings.language')}</div>
-            <div className="theme-segmented lang-segmented" role="radiogroup" aria-label={tr('settings.language')}>
-              {[
-                ['zh', '中文'],
-                ['en', 'English'],
-              ].map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-checked={lang === value}
-                  className={lang === value ? 'active' : ''}
-                  onClick={() => setLang(value)}
-                >
-                  {label}
-                </button>
-              ))}
             </div>
           </div>
 

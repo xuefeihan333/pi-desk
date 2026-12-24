@@ -409,8 +409,20 @@ function App() {
     if (result[2].status === 'fulfilled') setLevels(result[2].value.levels);
   }
 
+  const isFirstThemeRender = useRef(true);
   useEffect(() => {
-    document.documentElement.dataset.theme = paletteTheme;
+    const root = document.documentElement;
+    if (isFirstThemeRender.current) {
+      isFirstThemeRender.current = false;
+    } else {
+      root.classList.add('theme-switching');
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          root.classList.remove('theme-switching');
+        });
+      });
+    }
+    root.dataset.theme = paletteTheme;
     try {
       localStorage.setItem('pi-theme', paletteTheme);
     } catch {}
@@ -1425,6 +1437,15 @@ function App() {
               onClick={() => setProcessOpen(!processOpen)}
             >
               {processOpen ? tr('header.collapseAll') : tr('header.expandAll')}
+            </button>
+            <button
+              type="button"
+              className="lang-toggle-btn"
+              aria-label={tr('settings.language')}
+              title={lang === 'en' ? '切换为中文' : 'Switch to English'}
+              onClick={toggleLang}
+            >
+              {lang === 'en' ? '中文' : 'EN'}
             </button>
             <button
               type="button"

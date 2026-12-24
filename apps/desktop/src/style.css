@@ -153,6 +153,32 @@
   --tok-prop: #E2A374;
 }
 
+/* Atomic theme swap: prevents staggered 140ms button/border fades while canvas snaps */
+:root.theme-switching,
+:root.theme-switching *,
+:root.theme-switching *::before,
+:root.theme-switching *::after {
+  transition: none !important;
+}
+
+.lang-toggle-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+.lang-toggle-btn:hover {
+  background: var(--hover);
+  border-color: var(--line);
+  color: var(--text);
+}
+
 /* Base Reset & Sleek Scrollbars */
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }

@@ -1194,6 +1194,7 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
   if (method === 'set_theme') {
     if (['system', 'light', 'dark'].includes(value?.theme)) {
       themePreference = value.theme;
+      nativeTheme.themeSource = themePreference;
       if (window && !window.isDestroyed()) {
         window.setBackgroundColor(resolveWindowBg(themePreference));
         if (process.platform === 'win32') window.setTitleBarOverlay?.(resolveTitleBarOverlay(themePreference));
@@ -1464,6 +1465,7 @@ app.whenReady().then(() => {
     if (initial.windowBounds) windowBounds = sanitizeWindowBounds(initial.windowBounds);
   } catch {}
   const initialBounds = sanitizeWindowBounds(windowBounds);
+  nativeTheme.themeSource = themePreference;
   window = new BrowserWindow({
     width: initialBounds.width,
     height: initialBounds.height,
