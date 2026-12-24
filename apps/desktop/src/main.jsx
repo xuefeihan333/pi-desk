@@ -115,6 +115,8 @@ function App() {
     }
   });
   const tr = (key, vars) => translate(lang, key, vars);
+  const trRef = useRef(tr);
+  trRef.current = tr;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       return localStorage.getItem('pi-sidebar-collapsed') === '1';
@@ -146,6 +148,7 @@ function App() {
   const streamLastFlushAt = useRef(0);
   const pendingModelRef = useRef({});
   const pendingThinkingRef = useRef({});
+  const applyingPendingRef = useRef(new Set());
   const busyRef = useRef(false);
   const quoteHandlerRef = useRef();
   const forkHandlerRef = useRef();
@@ -154,6 +157,67 @@ function App() {
   const autoTitledSessions = useRef(new Set());
   const aiTitledSessions = useRef(new Set());
   const manuallyRenamedSessions = useRef(new Set());
+
+  function applyPendingSwitches(settledKey) {
+    if (!settledKey || applyingPendingRef.current.has(settledKey)) return;
+    const nextModel = pendingModelRef.current[settledKey];
+    const nextThinking = pendingThinkingRef.current[settledKey];
+    if (!nextModel && !nextThinking) return;
+    applyingPendingRef.current.add(settledKey);
+    void (async () => {
+      try {
+        let availableLevels = settledKey === activeKeyRef.current ? levels : null;
+        let modelApplied = !nextModel;
+        if (nextModel) {
+          try {
+            await cmd('set_model', { sessionKey: settledKey, provider: nextModel.provider, modelId: nextModel.modelId });
+            const result = await cmd('get_available_thinking_levels', { sessionKey: settledKey });
+            if (Array.isArray(result?.levels)) {
+              availableLevels = result.levels;
+              if (settledKey === activeKeyRef.current) setLevels(result.levels);
+            }
+            delete pendingModelRef.current[settledKey];
+            setPendingModelBySession((old) => {
+              if (!old[settledKey]) return old;
+              const copy = { ...old };
+              delete copy[settledKey];
+              return copy;
+            });
+            modelApplied = true;
+          } catch (err) {
+            pushToast(trRef.current('toast.modelSwitchFailed', { error: err?.message || String(err) }), 'error');
+          }
+        }
+        if (nextThinking && modelApplied) {
+          if (nextModel && Array.isArray(availableLevels) && availableLevels.length > 0 && !availableLevels.includes(nextThinking)) {
+            delete pendingThinkingRef.current[settledKey];
+            setPendingThinkingBySession((old) => {
+              if (!old[settledKey]) return old;
+              const copy = { ...old };
+              delete copy[settledKey];
+              return copy;
+            });
+            pushToast(trRef.current('toast.thinkingUnsupported', { label: nextThinking }), 'info');
+          } else {
+            try {
+              await cmd('set_thinking_level', { sessionKey: settledKey, level: nextThinking });
+              delete pendingThinkingRef.current[settledKey];
+              setPendingThinkingBySession((old) => {
+                if (!old[settledKey]) return old;
+                const copy = { ...old };
+                delete copy[settledKey];
+                return copy;
+              });
+            } catch (err) {
+              pushToast(trRef.current('toast.thinkingSwitchFailed', { error: err?.message || String(err) }), 'error');
+            }
+          }
+        }
+      } finally {
+        applyingPendingRef.current.delete(settledKey);
+      }
+    })();
+  }
 
   function dismissToast(id) {
     const timer = toastTimers.current.get(id);
@@ -639,6 +703,7 @@ function App() {
                 : t,
             ),
           );
+          if (e.type === 'agent_settled') applyPendingSwitches(eventKey);
         }
         return;
       }
@@ -676,59 +741,7 @@ function App() {
         setTools({});
         const settledKey = activeKeyRef.current;
         setQueuedBySession((old) => (old[settledKey]?.length ? { ...old, [settledKey]: [] } : old));
-        const nextModel = pendingModelRef.current[settledKey];
-        const nextThinking = pendingThinkingRef.current[settledKey];
-        if (nextModel || nextThinking) {
-          void (async () => {
-            let availableLevels = levels;
-            let modelApplied = !nextModel;
-            if (nextModel) {
-              try {
-                await cmd('set_model', { sessionKey: settledKey, provider: nextModel.provider, modelId: nextModel.modelId });
-                const result = await cmd('get_available_thinking_levels', { sessionKey: settledKey });
-                if (Array.isArray(result?.levels)) {
-                  availableLevels = result.levels;
-                  if (settledKey === activeKeyRef.current) setLevels(result.levels);
-                }
-                delete pendingModelRef.current[settledKey];
-                setPendingModelBySession((old) => {
-                  if (!old[settledKey]) return old;
-                  const copy = { ...old };
-                  delete copy[settledKey];
-                  return copy;
-                });
-                modelApplied = true;
-              } catch (err) {
-                pushToast(tr('toast.modelSwitchFailed', { error: err?.message || String(err) }), 'error');
-              }
-            }
-            if (nextThinking && modelApplied) {
-              if (nextModel && Array.isArray(availableLevels) && availableLevels.length > 0 && !availableLevels.includes(nextThinking)) {
-                delete pendingThinkingRef.current[settledKey];
-                setPendingThinkingBySession((old) => {
-                  if (!old[settledKey]) return old;
-                  const copy = { ...old };
-                  delete copy[settledKey];
-                  return copy;
-                });
-                pushToast(tr('toast.thinkingUnsupported', { label: nextThinking }), 'info');
-              } else {
-                try {
-                  await cmd('set_thinking_level', { sessionKey: settledKey, level: nextThinking });
-                  delete pendingThinkingRef.current[settledKey];
-                  setPendingThinkingBySession((old) => {
-                    if (!old[settledKey]) return old;
-                    const copy = { ...old };
-                    delete copy[settledKey];
-                    return copy;
-                  });
-                } catch (err) {
-                  pushToast(tr('toast.thinkingSwitchFailed', { error: err?.message || String(err) }), 'error');
-                }
-              }
-            }
-          })();
-        }
+        applyPendingSwitches(settledKey);
         void api
           .invoke('snapshot', { sessionKey: settledKey })
           .then((next) => {
@@ -996,8 +1009,6 @@ function App() {
     try {
       await run(async () => {
         const res = await cmd('compact');
-        const next = await invoke('snapshot', { sessionKey: activeKeyRef.current, refreshMessages: true });
-        if (next) apply(next);
         if (res?.cancelled || res?.skipped) pushToast(tr('toast.compactSkipped'));
         else pushToast(tr('toast.compacted'), 'ok');
       });

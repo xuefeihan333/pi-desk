@@ -863,6 +863,17 @@ async function tryReuseIdleWorker(worker, rpcMethod, params, afterReset) {
   }
 }
 
+function activateWorker(worker) {
+  activeKey = worker.key;
+  if (worker.cwd && !sameSessionPath(worker.cwd, cwd) && existsSync(worker.cwd)) {
+    cwd = resolve(worker.cwd);
+    recentWorkspaces = recordRecentWorkspace(recentWorkspaces, cwd, { limit: DEFAULT_MAX_RECENT_WORKSPACES });
+    sessionCache.invalidate();
+  }
+  save();
+  evictIdleWorkers();
+}
+
 async function chooseWorkerSessionOnce(file) {
   let worker = [...workers.values()].find((w) => sameSessionPath(w.sessionFile, file));
   if (!worker) {
@@ -944,8 +955,7 @@ async function chooseWorkerSessionOnce(file) {
   worker.lastActiveAt = Date.now();
   if (worker.connection === 'connecting' && worker.starting) {
     await worker.starting;
-    activeKey = worker.key;
-    save();
+    activateWorker(worker);
     return publishSnapshot(worker);
   }
   if (worker.connection !== 'connected') {
@@ -959,9 +969,7 @@ async function chooseWorkerSessionOnce(file) {
       replace: worker,
     });
   }
-  activeKey = worker.key;
-  save();
-  evictIdleWorkers();
+  activateWorker(worker);
   return publishSnapshot(worker);
 }
 
@@ -1108,6 +1116,12 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
   if (method === 'open_session') return chooseWorkerSession(value.sessionFile);
   if (method === 'new_thread') {
     const targetCwd = value.cwd || cwd;
+    if (targetCwd && !sameSessionPath(targetCwd, cwd) && existsSync(targetCwd)) {
+      cwd = resolve(targetCwd);
+      recentWorkspaces = recordRecentWorkspace(recentWorkspaces, cwd, { limit: DEFAULT_MAX_RECENT_WORKSPACES });
+      sessionCache.invalidate();
+      save();
+    }
     const currentWorker = workers.get(activeKey);
     if (
       currentWorker &&

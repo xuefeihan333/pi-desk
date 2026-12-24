@@ -1,4 +1,5 @@
 import { readFileSync, statSync, watch } from 'node:fs';
+import { projectSessionBranchEntries } from './messages.mjs';
 
 /**
  * Safely parses a Pi `.jsonl` session file on disk, tolerating a partially written
@@ -55,20 +56,7 @@ export function parseSessionFile(filePath) {
     }
   }
 
-  const messages = [];
-  for (const entry of orderedEntries) {
-    if (entry.type === 'compaction') {
-      messages.push({
-        role: 'compaction',
-        id: entry.id || `compact-${messages.length}`,
-        summary: typeof entry.summary === 'string' ? entry.summary : '',
-        tokensBefore: Number.isFinite(entry.tokensBefore) ? entry.tokensBefore : undefined,
-        timestamp: entry.timestamp,
-      });
-    } else if (entry.type === 'message' && entry.message && typeof entry.message === 'object') {
-      messages.push(entry.id && !entry.message.id ? { ...entry.message, id: entry.id } : entry.message);
-    }
-  }
+  const messages = projectSessionBranchEntries(orderedEntries);
 
   return {
     messages,
