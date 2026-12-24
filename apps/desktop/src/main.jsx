@@ -16,6 +16,7 @@ import { InspectorPanels } from './components/InspectorPanels.jsx';
 import { CommandPalette } from './components/CommandPalette.jsx';
 import { CountdownStatus } from './components/CountdownStatus.jsx';
 import { UiDialog } from './components/UiDialog.jsx';
+import { SetupModal } from './components/SetupModal.jsx';
 import { BranchIcon, CloseIcon, EditIcon, PlusIcon, SettingsIcon, SidebarIcon, SparkleIcon } from './components/Icons.jsx';
 import { normalizeLang, t as translate } from './i18n.mjs';
 import { I18nProvider } from './i18n-context.jsx';
@@ -62,6 +63,13 @@ function App() {
   const [pendingResume, setPendingResume] = useState(false);
   const [turnStartedAt, setTurnStartedAt] = useState(0);
   const [untestedNotice, setUntestedNotice] = useState(null);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupReport, setSetupReport] = useState(null);
+  const [setupChecking, setSetupChecking] = useState(false);
+  const [setupInstalling, setSetupInstalling] = useState(false);
+  const [setupLogs, setSetupLogs] = useState([]);
+  const [setupResultMessage, setSetupResultMessage] = useState('');
+  const [setupResultTone, setSetupResultTone] = useState('');
   const [filter, setFilter] = useState('');
   const [processOpen, setProcessOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -519,6 +527,10 @@ function App() {
         void loadSessions(activeKeyRef.current, { force: true, silent: true });
         return;
       }
+      if (e.type === 'harbor_setup_progress') {
+        if (e.line) setSetupLogs((old) => [...old.slice(-119), e.line]);
+        return;
+      }
       if (e.type === 'harbor_state') {
         if (eventKey === activeKeyRef.current) {
           setSnapshot((previous) => (previous?.sessionKey === eventKey ? { ...previous, state: e.state, revision: e.revision } : previous));
@@ -694,7 +706,9 @@ function App() {
         apply(await invoke('boot'));
         setWorkerThreads(await invoke('threads'));
         await loadLists();
-      } catch {}
+      } catch {
+        void checkEnvironment({ openIfIssue: true });
+      }
     })();
 
     return () => {
@@ -977,6 +991,60 @@ function App() {
     try {
       await invoke('dismiss_resume', { sessionKey: key });
     } catch {}
+  }
+
+  async function checkEnvironment({ openIfIssue = false, alwaysOpen = false } = {}) {
+    setSetupChecking(true);
+    setSetupResultMessage('');
+    setSetupResultTone('');
+    try {
+      const report = await api.invoke('check_environment');
+      setSetupReport(report);
+      if (alwaysOpen || (openIfIssue && report && !report.ok)) setSetupOpen(true);
+      return report;
+    } catch {
+      if (alwaysOpen) setSetupOpen(true);
+      return null;
+    } finally {
+      setSetupChecking(false);
+    }
+  }
+
+  async function runSetupInstall(action) {
+    if (setupInstalling) return;
+    setSetupInstalling(true);
+    setSetupLogs([]);
+    setSetupResultMessage('');
+    setSetupResultTone('');
+    try {
+      const res = await api.invoke('run_setup_install', { action });
+      if (res?.ok) {
+        if (res.needsRestart) {
+          setSetupResultTone('ok');
+          setSetupResultMessage(tr('setup.doneRestart'));
+        } else {
+          setSetupResultTone('ok');
+          setSetupResultMessage(tr('setup.doneOk'));
+          const refreshed = await checkEnvironment();
+          if (refreshed?.ok) {
+            try {
+              apply(await invoke('boot'));
+              setWorkerThreads(await invoke('threads'));
+              await loadLists();
+              setSetupOpen(false);
+            } catch {}
+          }
+        }
+      } else {
+        setSetupResultTone('danger');
+        setSetupResultMessage(tr('setup.failed', { error: res?.error || `exit ${res?.code ?? '?'}` }));
+      }
+    } catch (err) {
+      setSetupResultTone('danger');
+      setSetupResultMessage(tr('setup.failed', { error: err?.message || String(err) }));
+    } finally {
+      setSetupInstalling(false);
+    }
   }
 
   function dismissUntestedNotice() {
@@ -1748,6 +1816,7 @@ function App() {
                 }
               })
             }
+            onCheckSetup={() => void checkEnvironment({ alwaysOpen: true })}
             onExport={() =>
               run(async () => {
                 const out = await invoke('export', { sessionKey: activeKeyRef.current });
@@ -1821,6 +1890,34 @@ function App() {
           }}
         />
       )}
+
+      <SetupModal
+        open={setupOpen}
+        report={setupReport}
+        checking={setupChecking}
+        installing={setupInstalling}
+        logs={setupLogs}
+        resultMessage={setupResultMessage}
+        resultTone={setupResultTone}
+        onClose={() => setSetupOpen(false)}
+        onRecheck={() => void checkEnvironment({ alwaysOpen: true })}
+        onInstall={(action) => void runSetupInstall(action)}
+        onChooseAgentDir={() =>
+          run(async () => {
+            const s = await invoke('choose_agent_directory');
+            if (s) {
+              apply(s);
+              await loadLists({ forceSessions: true });
+              setSetupOpen(false);
+            }
+          })
+        }
+        onOpenExternal={(target) => void api.invoke('open_setup_url', { target }).catch(() => {})}
+        onConnect={() => {
+          setSetupOpen(false);
+          void reconnect();
+        }}
+      />
     </div>
     </I18nProvider>
   );

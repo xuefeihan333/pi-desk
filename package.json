@@ -22,7 +22,7 @@
   "scripts": {
     "desktop:build": "pnpm --filter @pi/desktop-ui build",
     "desktop:package": "pnpm desktop:build && electron-builder --win dir",
-    "desktop:test": "node --test desktop/rpc.test.mjs desktop/safety.test.mjs desktop/messages.test.mjs desktop/runtime.test.mjs desktop/paths.test.mjs desktop/worker-policy.test.mjs desktop/session-watcher.test.mjs desktop/session-tree.test.mjs desktop/diagnostics.test.mjs apps/desktop/src/retry-action.test.mjs apps/desktop/src/process-display.test.mjs apps/desktop/src/i18n.test.mjs"
+    "desktop:test": "node --test desktop/rpc.test.mjs desktop/safety.test.mjs desktop/messages.test.mjs desktop/runtime.test.mjs desktop/paths.test.mjs desktop/worker-policy.test.mjs desktop/session-watcher.test.mjs desktop/session-tree.test.mjs desktop/diagnostics.test.mjs desktop/setup.test.mjs apps/desktop/src/retry-action.test.mjs apps/desktop/src/process-display.test.mjs apps/desktop/src/i18n.test.mjs"
   },
   "devDependencies": {
     "electron": "^45.6.1",

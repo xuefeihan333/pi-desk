@@ -13,6 +13,12 @@ import { writeState, writeStateSync, readState } from './atomic-state.mjs';
 import { acquireSessionLock } from './session-lock.mjs';
 import { checkCompatibility, resolveRuntimeCompatibility } from './pi-compat.mjs';
 import { createDiagnosticsLogger } from './diagnostics.mjs';
+import {
+  NODE_DOWNLOAD_URL,
+  PI_SITE_URL,
+  buildSetupInstallPlan,
+  diagnoseEnvironment,
+} from './setup.mjs';
 import { normalizeActivation, parseActivationArgs } from './activation.mjs';
 import { readMessagesIfChanged } from './messages.mjs';
 import { sessionScriptPath } from './paths.mjs';
@@ -1280,6 +1286,74 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
     const err = await shell.openPath(diagnostics.logDir);
     if (err) throw new Error(err);
     return { logDir: diagnostics.logDir };
+  }
+
+  if (method === 'check_environment') {
+    const env = { ...process.env };
+    if (agentDirOverride) env.PI_CODING_AGENT_DIR = agentDirOverride;
+    return diagnoseEnvironment({ env, localAgentDir: agentDirOverride || undefined });
+  }
+
+  if (method === 'open_setup_url') {
+    const allowed = value?.target === 'pi' ? PI_SITE_URL : NODE_DOWNLOAD_URL;
+    if (isExternalHttpUrl(allowed)) await shell.openExternal(allowed);
+    return { opened: allowed };
+  }
+
+  if (method === 'run_setup_install') {
+    const allowedActions = new Set(['install-pi', 'upgrade-pi', 'install-node', 'upgrade-node']);
+    const action = String(value?.action || '');
+    if (!allowedActions.has(action)) throw new Error('Unsupported setup action');
+    const env = { ...process.env };
+    if (agentDirOverride) env.PI_CODING_AGENT_DIR = agentDirOverride;
+    const report = diagnoseEnvironment({ env, localAgentDir: agentDirOverride || undefined });
+    const plan = buildSetupInstallPlan(action, report);
+    if (!plan) {
+      throw new Error(
+        action.includes('node')
+          ? '未检测到 winget，请点击“官网下载”手动安装 Node.js 22.19+。'
+          : '未检测到 npm，请先安装 Node.js 22.19+。',
+      );
+    }
+    diagnostics.write('info', 'setup', `running consented setup action=${action}: ${plan.displayCommand}`);
+    send({ type: 'harbor_setup_progress', line: `> ${plan.displayCommand}`, done: false });
+    return await new Promise((resolvePromise) => {
+      const child = spawn(plan.command, plan.args, {
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        shell: false,
+      });
+      const emitChunk = (chunk) => {
+        const text = String(chunk || '').replace(/\r/g, '\n');
+        for (const line of text.split('\n')) {
+          const trimmed = line.trim();
+          if (trimmed) send({ type: 'harbor_setup_progress', line: trimmed, done: false });
+        }
+      };
+      child.stdout?.on('data', emitChunk);
+      child.stderr?.on('data', emitChunk);
+      child.once('error', (err) => {
+        const msg = err?.message || String(err);
+        diagnostics.write('error', 'setup', `setup failed: ${msg}`);
+        send({ type: 'harbor_setup_progress', line: msg, done: true, ok: false, error: msg });
+        resolvePromise({ ok: false, error: msg, needsRestart: plan.needsRestart });
+      });
+      child.once('close', (code) => {
+        const ok = code === 0;
+        if (ok && !plan.needsRestart) runtime = undefined;
+        diagnostics.write(ok ? 'info' : 'error', 'setup', `setup finished code=${code}`);
+        send({
+          type: 'harbor_setup_progress',
+          line: ok ? 'Done (exit 0).' : `Exited with code ${code}.`,
+          done: true,
+          ok,
+          code,
+          needsRestart: plan.needsRestart,
+        });
+        resolvePromise({ ok, code, needsRestart: plan.needsRestart });
+      });
+    });
   }
 
   if (method === 'get_diagnostics_summary') {

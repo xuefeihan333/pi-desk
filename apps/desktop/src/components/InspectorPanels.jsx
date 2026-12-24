@@ -35,6 +35,7 @@ export function InspectorPanels({
   onOpenCli,
   onOpenLogsDir,
   onCopyDiagnostics,
+  onCheckSetup,
   onExport,
   onCompact,
   onCloneSession,
@@ -196,6 +197,11 @@ export function InspectorPanels({
               {onCopyDiagnostics && (
                 <button type="button" onClick={onCopyDiagnostics}>
                   {tr('settings.copyDiagnostics')}
+                </button>
+              )}
+              {onCheckSetup && (
+                <button type="button" onClick={onCheckSetup}>
+                  {tr('settings.checkSetup')}
                 </button>
               )}
             </div>
