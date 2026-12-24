@@ -113,17 +113,21 @@ jobs:
             throw "Packaged app smoke test failed: exit=$($proc.ExitCode) ok=$($report.ok) preload=$($report.preloadHandshake) root=$($report.rootMounted) error=$($report.error)"
           }
 
-      - name: Create Windows zip archive
+      - name: Stage release artifacts flat
         shell: pwsh
-        run: Compress-Archive -Path "release/win-unpacked/*" -DestinationPath "$env:RUNNER_TEMP/PI-Desk-Windows-x64.zip" -CompressionLevel Optimal
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "release-dist"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Compress-Archive -Path "release/win-unpacked/*" -DestinationPath "$stage/PI-Desk-Windows-x64.zip" -CompressionLevel Optimal
+          Copy-Item "release/PI-Desk-Setup-*.exe" -Destination $stage -Force
+          Get-ChildItem $stage | Select-Object Name,Length | Format-Table -AutoSize
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: PI-Desk-Windows-x64
-          path: |
-            ${{ runner.temp }}/PI-Desk-Windows-x64.zip
-            release/PI-Desk-Setup-*.exe
+          path: ${{ runner.temp }}/release-dist/*
           if-no-files-found: error
           retention-days: 14
 
@@ -144,6 +148,7 @@ jobs:
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             dist/PI-Desk-Windows-x64.zip
             dist/PI-Desk-Setup-*.exe
