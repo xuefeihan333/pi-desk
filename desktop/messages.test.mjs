@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -9,6 +9,7 @@ import {
   projectSessionBranchEntries,
   readCompactedFullTranscript,
   readMessagesIfChanged,
+  readSessionSnapshot,
 } from './messages.mjs';
 
 test('message snapshots reuse cached history until Pi messageCount changes', async () => {
@@ -175,4 +176,71 @@ test('readCompactedFullTranscript handles multiple consecutive compactions and c
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('readSessionSnapshot appends incrementally across split UTF-8 lines and resets on rewrite', () => {
+  clearCompactedTranscriptCache();
+  const dir = mkdtempSync(join(tmpdir(), 'pi-inc-'));
+  const file = join(dir, 'inc.jsonl');
+  try {
+    const initial = [
+      { type: 'session', id: 'root' },
+      { type: 'message', id: 'u1', parentId: 'root', message: { role: 'user', content: '第一句' } },
+    ].map((e) => JSON.stringify(e)).join('\n') + '\n';
+    writeFileSync(file, initial, 'utf8');
+
+    const s1 = readSessionSnapshot(file);
+    assert.equal(s1.branch.length, 2);
+    assert.equal(s1.leafId, 'u1');
+
+    // Write a partial multi-byte UTF-8 JSON line mid-write.
+    const nextEntry = Buffer.from(
+      JSON.stringify({ type: 'message', id: 'a1', parentId: 'u1', message: { role: 'assistant', content: '中文回复测试' } }) + '\n',
+      'utf8',
+    );
+    const splitAt = nextEntry.indexOf(Buffer.from('中', 'utf8')) + 1; // split inside a 3-byte UTF-8 char
+    appendFileSync(file, nextEntry.subarray(0, splitAt));
+    const sMid = readSessionSnapshot(file);
+    assert.equal(sMid.branch.length, 2);
+    assert.equal(sMid.leafId, 'u1');
+
+    // Finish writing the line; incremental reader must decode intact Chinese text.
+    appendFileSync(file, nextEntry.subarray(splitAt));
+    const s2 = readSessionSnapshot(file);
+    assert.equal(s2.branch.length, 3);
+    assert.equal(s2.leafId, 'a1');
+    assert.equal(s2.branch[2].message.content, '中文回复测试');
+
+    // Rewrite file with shorter content -> head fingerprint / size reset cleanly.
+    writeFileSync(
+      file,
+      [
+        { type: 'session', id: 'new-root' },
+        { type: 'message', id: 'n1', parentId: 'new-root', message: { role: 'user', content: '重写' } },
+      ].map((e) => JSON.stringify(e)).join('\n') + '\n',
+      'utf8',
+    );
+    const sReset = readSessionSnapshot(file);
+    assert.equal(sReset.branch.length, 2);
+    assert.equal(sReset.leafId, 'n1');
+    assert.equal(sReset.branch[1].message.content, '重写');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('readMessagesIfChanged increments cache.version only when messages reload', async () => {
+  const cache = { messages: undefined, messageCount: undefined, version: 0 };
+  const request = async (type) => {
+    if (type === 'get_fork_messages') return { messages: [] };
+    return { messages: [{ role: 'user', content: 'hi' }] };
+  };
+  await readMessagesIfChanged(request, { messageCount: 1 }, cache);
+  assert.equal(cache.version, 1);
+  await readMessagesIfChanged(request, { messageCount: 1 }, cache);
+  assert.equal(cache.version, 1);
+  await readMessagesIfChanged(request, { messageCount: 2 }, cache);
+  assert.equal(cache.version, 2);
+  await readMessagesIfChanged(request, { messageCount: 2 }, cache, { force: true });
+  assert.equal(cache.version, 3);
 });

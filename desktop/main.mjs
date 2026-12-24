@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } from 'electron';
-import { existsSync, mkdirSync, copyFileSync, watch, openSync, readSync, closeSync } from 'node:fs';
+import { writeFileSync, existsSync, mkdirSync, copyFileSync, watch, openSync, readSync, closeSync } from 'node:fs';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
@@ -49,6 +49,8 @@ app.setPath('userData', process.env.HARBOR_PROFILE || defaultProfile);
 app.setName('PI');
 if (process.platform === 'win32') app.setAppUserModelId('com.pi.desktop-client');
 
+const smokeMode = process.env.PI_SMOKE_TEST === '1';
+const smokeReportPath = process.env.PI_SMOKE_REPORT || '';
 const diagnostics = createDiagnosticsLogger({ logDir: join(app.getPath('userData'), 'logs') });
 let fatalExiting = false;
 process.on('uncaughtException', (error) => {
@@ -437,7 +439,7 @@ function compatibilitySnapshot(worker) {
   return resolveRuntimeCompatibility(runtime.version, worker?.compatibilityState || {});
 }
 
-async function workerSnapshot(worker, { refreshMessages = false } = {}) {
+async function workerSnapshot(worker, { refreshMessages = false, knownMessagesVersion } = {}) {
   const owner = worker.bridge;
   const ticket = worker.clock.capture();
   if (!owner) throw new Error('会话已交接至 CLI，请关闭 CLI 后重新连接');
@@ -453,10 +455,17 @@ async function workerSnapshot(worker, { refreshMessages = false } = {}) {
     state.sessionName || displayMessageText(messages.find((message) => message.role === 'user')).slice(0, 70) || '';
   worker.messageCount = state.messageCount ?? messages.length;
   save();
+  const messagesVersion = Number.isInteger(worker.messageCache.version) ? worker.messageCache.version : 0;
+  const omitMessages =
+    !refreshMessages &&
+    Number.isInteger(knownMessagesVersion) &&
+    knownMessagesVersion > 0 &&
+    knownMessagesVersion === messagesVersion;
   return {
     sessionKey: worker.key,
     state,
-    messages,
+    ...(omitMessages ? { messagesOmitted: true } : { messages }),
+    messagesVersion,
     cwd: worker.cwd,
     recentWorkspaces,
     cliPath: runtime.cliPath,
@@ -1048,7 +1057,14 @@ const commands = new Set([
 ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
   if (event.sender !== window?.webContents) throw new Error('Unknown caller');
 
+  if (method === 'smoke_ping') {
+    return { ok: true, bridge: 'harbor', version: app.getVersion(), smoke: smokeMode };
+  }
+
   if (method === 'boot') {
+    if (smokeMode) {
+      throw new Error('Smoke mode skips Pi CLI launch');
+    }
     if (!booting) {
       booting = (async () => {
         try {
@@ -1119,7 +1135,12 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
     return booting;
   }
 
-  if (method === 'snapshot') return workerSnapshot(getWorker(value.sessionKey), { refreshMessages: Boolean(value.refreshMessages) });
+  if (method === 'snapshot') {
+    return workerSnapshot(getWorker(value.sessionKey), {
+      refreshMessages: Boolean(value.refreshMessages),
+      knownMessagesVersion: Number.isInteger(value.knownMessagesVersion) ? value.knownMessagesVersion : undefined,
+    });
+  }
   if (method === 'sessions') {
     const scope = value?.scope === 'all' ? 'all' : 'workspace';
     return (await sessions({ force: Boolean(value.force), scope })).map((session) => ({
@@ -1679,6 +1700,45 @@ app.whenReady().then(() => {
     if (isExternalHttpUrl(url)) void shell.openExternal(url);
   });
   window.loadFile(join(here, 'dist/index.html'));
+  if (smokeMode) {
+    const finishSmoke = (report, exitCode) => {
+      try {
+        if (smokeReportPath) writeFileSync(smokeReportPath, JSON.stringify(report, null, 2), 'utf8');
+      } catch {}
+      console.log(`PI_SMOKE_RESULT ${JSON.stringify(report)}`);
+      app.exit(exitCode);
+    };
+    const smokeTimer = setTimeout(() => {
+      finishSmoke({ ok: false, error: 'Timed out waiting for renderer/preload handshake' }, 1);
+    }, 20000);
+    window.webContents.once('did-fail-load', (_e, code, desc) => {
+      clearTimeout(smokeTimer);
+      finishSmoke({ ok: false, error: `did-fail-load ${code}: ${desc}` }, 1);
+    });
+    window.webContents.once('did-finish-load', () => {
+      void (async () => {
+        try {
+          const check = await window.webContents.executeJavaScript(`(async () => {
+            const hasBridge = typeof window.harbor === 'object' && typeof window.harbor.invoke === 'function' && typeof window.harbor.onEvent === 'function';
+            if (!hasBridge) return { ok: false, preloadHandshake: false, error: 'window.harbor bridge missing' };
+            const ping = await window.harbor.invoke('smoke_ping');
+            const root = document.getElementById('root');
+            const waitStart = Date.now();
+            while (root && root.childNodes.length === 0 && Date.now() - waitStart < 4000) {
+              await new Promise((r) => setTimeout(r, 100));
+            }
+            const rootMounted = Boolean(root && root.childNodes.length > 0);
+            return { ok: Boolean(ping?.ok && rootMounted), preloadHandshake: Boolean(ping?.ok), rootMounted, ping };
+          })()`, true);
+          clearTimeout(smokeTimer);
+          finishSmoke({ ...check, version: app.getVersion() }, check?.ok ? 0 : 1);
+        } catch (err) {
+          clearTimeout(smokeTimer);
+          finishSmoke({ ok: false, error: err?.message || String(err) }, 1);
+        }
+      })();
+    });
+  }
 });
 
 app.on('window-all-closed', () => app.quit());

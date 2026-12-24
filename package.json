@@ -21,7 +21,7 @@
   },
   "scripts": {
     "desktop:build": "pnpm --filter @pi/desktop-ui build",
-    "desktop:package": "pnpm desktop:build && electron-builder --win dir",
+    "desktop:package": "pnpm desktop:build && electron-builder --win nsis dir",
     "desktop:test": "node --test \"desktop/*.test.mjs\" \"apps/desktop/src/*.test.mjs\""
   },
   "devDependencies": {
@@ -42,10 +42,28 @@
       "!desktop/**/*.test.mjs"
     ],
     "win": {
-      "target": "dir",
-      "artifactName": "PI-Desk.exe",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "dir",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "PI-Desk-Setup-${version}.${ext}",
       "icon": "desktop/icon.ico",
       "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PI Desk",
+      "artifactName": "PI-Desk-Setup-${version}.exe"
     },
     "asarUnpack": [
       "desktop/sessions.mjs",

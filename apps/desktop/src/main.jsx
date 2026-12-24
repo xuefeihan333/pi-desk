@@ -142,6 +142,7 @@ function App() {
   const pending = useRef(false);
   const pendingOps = useRef(0);
   const latest = useRef(new Map());
+  const messagesVersionRef = useRef(new Map());
   const activeKeyRef = useRef('');
   const sessionScopeRef = useRef(sessionScope);
   const selectionEpoch = useRef(0);
@@ -460,7 +461,12 @@ function App() {
     activeKeyRef.current = key;
     snapshotRef.current = s;
     setSnapshot(s);
-    setMessages(s.messages || []);
+    if (Number.isInteger(s.messagesVersion)) {
+      messagesVersionRef.current.set(key, s.messagesVersion);
+    }
+    if (!s.messagesOmitted && Array.isArray(s.messages)) {
+      setMessages(s.messages);
+    }
     setSwitching(false);
     setStatus(s.connection || 'connected');
     setBusy(Boolean(s.state?.isStreaming));
@@ -860,7 +866,10 @@ function App() {
         if (e.error) setError(e.error);
       }
       if (e.type === 'harbor_file_sync') {
-        if (Array.isArray(e.messages)) setMessages(e.messages);
+        if (Array.isArray(e.messages)) {
+          messagesVersionRef.current.delete(activeKeyRef.current);
+          setMessages(e.messages);
+        }
         if (e.sessionName) {
           setSnapshot((old) => (old ? { ...old, state: { ...old.state, sessionName: e.sessionName } } : old));
         }
@@ -891,7 +900,12 @@ function App() {
           await flushNextQueued(settledKey);
         })();
         void api
-          .invoke('snapshot', { sessionKey: settledKey })
+          .invoke('snapshot', {
+            sessionKey: settledKey,
+            ...(settledKey === activeKeyRef.current && messagesVersionRef.current.has(settledKey)
+              ? { knownMessagesVersion: messagesVersionRef.current.get(settledKey) }
+              : {}),
+          })
           .then((next) => {
             applyCurrent(next);
             const userCount = (next?.messages || []).filter((item) => item?.role === 'user').length;
@@ -926,7 +940,16 @@ function App() {
           recordPlugin({ type: 'extension_message', method: e.message.customType, message: textOf(e.message), sessionKey: eventKey });
         }
         clearStream();
-        void api.invoke('snapshot', { sessionKey: activeKeyRef.current }).then(applyCurrent).catch(() => {});
+        const activeNow = activeKeyRef.current;
+        void api
+          .invoke('snapshot', {
+            sessionKey: activeNow,
+            ...(messagesVersionRef.current.has(activeNow)
+              ? { knownMessagesVersion: messagesVersionRef.current.get(activeNow) }
+              : {}),
+          })
+          .then(applyCurrent)
+          .catch(() => {});
       }
       if (e.type === 'message_update') {
         const u = e.assistantMessageEvent;
@@ -1307,7 +1330,12 @@ function App() {
       // Snapshot refresh is decoupled from prompt acceptance so a transient refresh failure
       // never rolls back the queue preview or restores the draft (avoiding duplicate resend).
       try {
-        const next = await api.invoke('snapshot', { sessionKey: key });
+        const next = await api.invoke('snapshot', {
+          sessionKey: key,
+          ...(activeKeyRef.current === key && messagesVersionRef.current.has(key)
+            ? { knownMessagesVersion: messagesVersionRef.current.get(key) }
+            : {}),
+        });
         if (activeKeyRef.current === key && next) apply(next);
       } catch (snapErr) {
         pushToast(trRef.current('toast.snapshotRefreshFailed', { error: snapErr?.message || String(snapErr) }), 'error');
@@ -1404,7 +1432,14 @@ function App() {
       setBusy(false);
       busyRef.current = false;
       setRetryAt(0);
-      apply(await invoke('snapshot', { sessionKey: key }));
+      apply(
+        await invoke('snapshot', {
+          sessionKey: key,
+          ...(activeKeyRef.current === key && messagesVersionRef.current.has(key)
+            ? { knownMessagesVersion: messagesVersionRef.current.get(key) }
+            : {}),
+        }),
+      );
     });
   }
 

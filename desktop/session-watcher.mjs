@@ -1,66 +1,18 @@
-import { readFileSync, statSync, watch } from 'node:fs';
-import { projectSessionBranchEntries } from './messages.mjs';
+import { statSync, watch } from 'node:fs';
+import { projectSessionBranchEntries, readSessionSnapshot } from './messages.mjs';
 
 /**
- * Safely parses a Pi `.jsonl` session file on disk, tolerating a partially written
- * trailing line while an external Pi CLI process is actively appending to it.
+ * Safely parses a Pi `.jsonl` session file on disk via the shared incremental byte-offset
+ * reader, tolerating a partially written trailing line while an external Pi CLI appends.
  */
 export function parseSessionFile(filePath) {
-  let raw = '';
-  try {
-    raw = readFileSync(filePath, 'utf8');
-  } catch {
-    return null;
-  }
-
-  const lines = raw.split(/\r?\n/);
-  const entries = [];
-  const byId = new Map();
-  let leafId = null;
-  let sessionName = '';
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    let entry;
-    try {
-      entry = JSON.parse(trimmed);
-    } catch {
-      // Tolerate truncated line mid-write by external CLI
-      continue;
-    }
-    if (!entry || typeof entry !== 'object') continue;
-    if (entry.type === 'session_info' && typeof entry.name === 'string' && entry.name.trim()) {
-      sessionName = entry.name.trim();
-    }
-    entries.push(entry);
-    if (typeof entry.id === 'string' && entry.id) {
-      byId.set(entry.id, entry);
-      leafId = entry.id;
-    }
-  }
-
-  let orderedEntries = entries;
-  if (leafId && byId.size > 0) {
-    const branch = [];
-    const seen = new Set();
-    let cursor = byId.get(leafId);
-    while (cursor && !seen.has(cursor.id)) {
-      seen.add(cursor.id);
-      branch.push(cursor);
-      cursor = cursor.parentId ? byId.get(cursor.parentId) : null;
-    }
-    if (branch.length > 0) {
-      branch.reverse();
-      orderedEntries = branch;
-    }
-  }
-
+  const snapshot = readSessionSnapshot(filePath);
+  if (!snapshot) return null;
+  const orderedEntries = snapshot.branch.length > 0 ? snapshot.branch : snapshot.allEntries;
   const messages = projectSessionBranchEntries(orderedEntries);
-
   return {
     messages,
-    sessionName,
+    sessionName: snapshot.sessionName,
     messageCount: messages.length,
   };
 }

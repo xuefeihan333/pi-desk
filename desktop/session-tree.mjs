@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readSessionSnapshot } from './messages.mjs';
 
 function extractText(content) {
   if (typeof content === 'string') return content;
@@ -24,33 +24,11 @@ export function readActiveBranchState(filePath) {
   const activeIds = new Set();
   let currentLeafId = '';
   if (!filePath) return { activeIds, currentLeafId };
-  let raw = '';
-  try {
-    raw = readFileSync(filePath, 'utf8');
-  } catch {
-    return { activeIds, currentLeafId };
-  }
-  const byId = new Map();
-  let lastId = '';
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    let entry;
-    try {
-      entry = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
-    if (entry && typeof entry.id === 'string' && entry.id) {
-      byId.set(entry.id, entry);
-      lastId = entry.id;
-    }
-  }
-  currentLeafId = lastId;
-  let cursor = byId.get(lastId);
-  while (cursor && !activeIds.has(cursor.id)) {
-    activeIds.add(cursor.id);
-    cursor = cursor.parentId ? byId.get(cursor.parentId) : null;
+  const snapshot = readSessionSnapshot(filePath);
+  if (!snapshot) return { activeIds, currentLeafId };
+  currentLeafId = snapshot.leafId || '';
+  for (const entry of snapshot.branch) {
+    if (typeof entry?.id === 'string' && entry.id) activeIds.add(entry.id);
   }
   return { activeIds, currentLeafId };
 }
