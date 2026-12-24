@@ -485,6 +485,24 @@ export const Message = memo(function Message({
       </details>
     );
   }
+  if (m.role === 'compaction' || m.role === 'compactionSummary') {
+    const summaryText = typeof m.summary === 'string' ? m.summary : text;
+    return (
+      <details className="compaction-divider" data-message-index={messageIndex}>
+        <summary>
+          <span className="compaction-pill">
+            {tr('compaction.label')}
+            {m.tokensBefore ? ` · ${tr('compaction.tokensBefore', { count: Math.round(m.tokensBefore / 1000) + 'k' })}` : ''}
+          </span>
+        </summary>
+        {summaryText && (
+          <div className="compaction-summary-body">
+            <MarkdownContent text={summaryText} />
+          </div>
+        )}
+      </details>
+    );
+  }
   if (m.role !== 'user' && m.role !== 'assistant' && m.role !== 'custom') return null;
 
   function handleCopy() {

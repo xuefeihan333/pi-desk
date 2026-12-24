@@ -2682,6 +2682,38 @@ header button, header input, header form {
   font-weight: 500;
 }
 
+/* Inline Compaction History Divider */
+.compaction-divider {
+  margin: 18px 0;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--soft) 58%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+}
+.compaction-divider > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 7px 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.compaction-divider > summary::-webkit-details-marker { display: none; }
+.compaction-divider > summary:hover { color: var(--text); }
+.compaction-pill {
+  font-weight: 550;
+  font-size: 11.5px;
+}
+.compaction-summary-body {
+  padding: 4px 16px 12px;
+  border-top: 1px solid var(--line-subtle);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
 /* Environment Setup Guide Modal */
 .setup-overlay {
   z-index: 90;

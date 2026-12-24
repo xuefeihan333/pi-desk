@@ -308,6 +308,11 @@ const MESSAGES = {
     'toast.branchSummarized': '已总结并切换分支',
     'toast.modelQueued': '已设为下轮生效：{name}',
     'toast.thinkingQueued': '思考深度已设为下轮生效：{label}',
+    'toast.modelSwitchFailed': '切换模型失败：{error}',
+    'toast.thinkingSwitchFailed': '切换思考深度失败：{error}',
+    'toast.thinkingUnsupported': '新模型不支持思考深度 {label}，已保留默认',
+    'compaction.label': '已压缩上下文（以上为历史记录，展开查看摘要）',
+    'compaction.tokensBefore': '压缩前 {count}',
 
     'think.off': '关闭',
     'think.none': '关闭',
@@ -662,6 +667,11 @@ const MESSAGES = {
     'toast.branchSummarized': 'Summarized and switched branch',
     'toast.modelQueued': 'Will switch model next turn: {name}',
     'toast.thinkingQueued': 'Thinking next turn: {label}',
+    'toast.modelSwitchFailed': 'Failed to switch model: {error}',
+    'toast.thinkingSwitchFailed': 'Failed to switch thinking level: {error}',
+    'toast.thinkingUnsupported': 'New model does not support thinking level {label}',
+    'compaction.label': 'Context compacted (earlier history preserved — click for summary)',
+    'compaction.tokensBefore': '{count} before',
 
     'think.off': 'Off',
     'think.none': 'Off',
