@@ -598,6 +598,10 @@ aside footer button {
   color: var(--text-secondary);
   font-size: 14px;
 }
+aside footer button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
 .local-dot {
   width: 7px;
   height: 7px;

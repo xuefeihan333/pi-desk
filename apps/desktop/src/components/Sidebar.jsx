@@ -12,6 +12,7 @@ import {
   PlusIcon,
   RefreshIcon,
   RestoreIcon,
+  SettingsIcon,
   SidebarIcon,
 } from './Icons.jsx';
 
@@ -64,6 +65,7 @@ export function Sidebar({
   onRenameSession,
   onSetSessionFlag,
   onCloseWorker,
+  onToggleSettings,
 }) {
   const { lang, tr } = useI18n();
   const [showAllSessions, setShowAllSessions] = useState(false);
@@ -311,6 +313,17 @@ export function Sidebar({
       <footer>
         <span className="local-dot" />
         <span>PI CLI</span>
+        {onToggleSettings && (
+          <button
+            type="button"
+            className="sidebar-settings-btn"
+            aria-label={tr('header.settingsLabel')}
+            title={tr('header.settingsTitle')}
+            onClick={onToggleSettings}
+          >
+            <SettingsIcon size={15} />
+          </button>
+        )}
       </footer>
     </aside>
   );

@@ -38,16 +38,7 @@ export function CountdownStatus({ status, busy, retryAt }) {
   const quietConnected = status === 'connected' && !busy && !activeCountdown;
 
   if (quietConnected) {
-    return (
-      <span
-        role="status"
-        className="state connected quiet-dot"
-        aria-label={tr('status.connected')}
-        title={tr('status.connected')}
-      >
-        <span className="status-dot" aria-hidden="true" />
-      </span>
-    );
+    return null;
   }
 
   return (

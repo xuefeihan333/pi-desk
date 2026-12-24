@@ -28,7 +28,7 @@ import { CountdownStatus } from './components/CountdownStatus.jsx';
 import { UiDialog } from './components/UiDialog.jsx';
 import { SetupModal } from './components/SetupModal.jsx';
 import { DiagnosticsModal } from './components/DiagnosticsModal.jsx';
-import { BranchIcon, CloseIcon, EditIcon, PlusIcon, SettingsIcon, SidebarIcon, SparkleIcon } from './components/Icons.jsx';
+import { BranchIcon, CloseIcon, EditIcon, PlusIcon, SidebarIcon, SparkleIcon } from './components/Icons.jsx';
 import { normalizeLang, t as translate } from './i18n.mjs';
 import { I18nProvider } from './i18n-context.jsx';
 import './style.css';
@@ -1994,17 +1994,7 @@ function App() {
                   value={renameDraft}
                   onChange={(e) => setRenameDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'End' && !paletteOpen && !renaming && !requests.length) {
-        const target = e.target;
-        const tag = target?.tagName?.toLowerCase?.() || '';
-        const isEditable = target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
-        if (!isEditable) {
-          e.preventDefault();
-          scrollToBottom();
-          return;
-        }
-      }
-      if (e.key === 'Escape') {
+                    if (e.key === 'Escape') {
                       e.preventDefault();
                       cancelRename();
                     }
@@ -2077,15 +2067,6 @@ function App() {
               onClick={toggleLang}
             >
               {lang === 'en' ? '中文' : 'EN'}
-            </button>
-            <button
-              type="button"
-              className="icon-btn header-settings-btn"
-              aria-label={tr('header.settingsLabel')}
-              title={tr('header.settingsTitle')}
-              onClick={toggleSettings}
-            >
-              <SettingsIcon size={15} />
             </button>
             <CountdownStatus status={status} busy={busy} retryAt={retryAt} />
           </div>
