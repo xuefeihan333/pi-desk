@@ -47,6 +47,7 @@ function App() {
   const [snapshot, setSnapshot] = useState();
   const [messages, setMessages] = useState([]);
   const [partial, setPartial] = useState(null);
+  const [pendingUserMsg, setPendingUserMsg] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [workerThreads, setWorkerThreads] = useState([]);
   const [activeKey, setActiveKey] = useState('');
@@ -152,6 +153,7 @@ function App() {
   const pendingOps = useRef(0);
   const latest = useRef(new Map());
   const messagesVersionRef = useRef(new Map());
+  const messagesRef = useRef([]);
   const activeKeyRef = useRef('');
   const sessionScopeRef = useRef(sessionScope);
   const selectionEpoch = useRef(0);
@@ -340,6 +342,7 @@ function App() {
           setBusy(false);
           busyRef.current = false;
           setTurnStartedAt(0);
+          setPendingUserMsg((old) => (old?.sessionKey === key ? null : old));
         } else if (outcome.busy === true) {
           setBusy(true);
           busyRef.current = true;
@@ -459,6 +462,7 @@ function App() {
     setActiveKey(key);
     if (prevKey !== key) {
       clearStream();
+      setPendingUserMsg(null);
       setTools({});
       setNotices(s.notices || {});
       setWidgets(s.widgets || {});
@@ -478,7 +482,17 @@ function App() {
       messagesVersionRef.current.set(key, s.messagesVersion);
     }
     if (!s.messagesOmitted && Array.isArray(s.messages)) {
+      messagesRef.current = s.messages;
       setMessages(s.messages);
+      setPendingUserMsg((old) => {
+        if (!old || old.sessionKey !== key) return old && old.sessionKey !== key ? null : old;
+        const userCount = s.messages.filter((m) => m?.role === 'user').length;
+        if (Number.isInteger(old.baselineUserCount)) {
+          return userCount > old.baselineUserCount ? null : old;
+        }
+        const lastUser = [...s.messages].reverse().find((m) => m?.role === 'user');
+        return lastUser && textOf(lastUser).trim() === textOf(old.message).trim() ? null : old;
+      });
     }
     switchingRef.current = false;
     setSwitching(false);
@@ -846,6 +860,15 @@ function App() {
         const userKey = eventKey || activeKeyRef.current;
         const incoming = textOf(e.message);
         updateSessionQueue(userKey, (list) => removeDeliveredSteer(list, incoming));
+        if (!eventKey || eventKey === activeKeyRef.current) {
+          setPendingUserMsg((old) => {
+            if (old?.sessionKey === userKey && textOf(old.message).trim() === incoming.trim()) {
+              return { ...old, message: e.message };
+            }
+            const baselineUserCount = messagesRef.current.filter((m) => m?.role === 'user').length;
+            return { sessionKey: userKey, message: e.message, baselineUserCount };
+          });
+        }
       }
       if (eventKey && activeKeyRef.current && eventKey !== activeKeyRef.current) {
         if (e.type === 'extension_ui_request' && e.method === 'set_editor_text') updateDraft(eventKey, e.text || '');
@@ -892,6 +915,7 @@ function App() {
       if (e.type === 'harbor_file_sync') {
         if (Array.isArray(e.messages)) {
           messagesVersionRef.current.delete(activeKeyRef.current);
+          messagesRef.current = e.messages;
           setMessages(e.messages);
         }
         if (e.sessionName) {
@@ -1376,6 +1400,15 @@ function App() {
       setBusy(true);
       busyRef.current = true;
       setTurnStartedAt(Date.now());
+      const optimisticContent = images?.length
+        ? [{ type: 'text', text: message }, ...images]
+        : message;
+      const baselineUserCount = messages.filter((m) => m?.role === 'user').length;
+      setPendingUserMsg({
+        sessionKey: key,
+        baselineUserCount,
+        message: { role: 'user', content: optimisticContent, timestamp: Date.now() },
+      });
     }
     const queueEntryId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const queueItem = { id: queueEntryId, mode: 'steer', text: message, images };
@@ -1399,6 +1432,7 @@ function App() {
           setBusy(false);
           busyRef.current = false;
           setTurnStartedAt(0);
+          setPendingUserMsg((old) => (old?.sessionKey === key ? null : old));
         }
         if (draftRevisions.current.get(key) === clearedRevision) {
           updateDraft(key, draft);
@@ -1424,6 +1458,7 @@ function App() {
           setBusy(false);
           busyRef.current = false;
           setTurnStartedAt(0);
+          setPendingUserMsg((old) => (old?.sessionKey === key ? null : old));
         } else if (outcome.busy === true) {
           setBusy(true);
           busyRef.current = true;
@@ -1739,7 +1774,19 @@ function App() {
 
   const subagentData = useMemo(() => parseSubagentWidgets(widgets), [widgets]);
 
-  const transcript = useMemo(() => groupTranscriptMessages(messages), [messages]);
+  const transcript = useMemo(() => {
+    const base = groupTranscriptMessages(messages);
+    if (!pendingUserMsg || pendingUserMsg.sessionKey !== activeKey) return base;
+    const realUserCount = messages.filter((m) => m?.role === 'user').length;
+    if (Number.isInteger(pendingUserMsg.baselineUserCount) && realUserCount > pendingUserMsg.baselineUserCount) {
+      return base;
+    }
+    if (!Number.isInteger(pendingUserMsg.baselineUserCount)) {
+      const lastUser = [...base].reverse().find((entry) => entry?.message?.role === 'user');
+      if (lastUser && textOf(lastUser.message).trim() === textOf(pendingUserMsg.message).trim()) return base;
+    }
+    return [...base, { message: pendingUserMsg.message, steps: [], toolResults: [], totalDurationMs: 0 }];
+  }, [activeKey, messages, pendingUserMsg]);
   const liveSteps = useMemo(() => convertToolsToSteps(tools), [tools]);
   const isTurnLive = busy || Boolean(partial) || liveSteps.length > 0;
   const { settledTranscript, liveTurn } = useMemo(() => {
@@ -2170,13 +2217,13 @@ function App() {
               className={
                 'thread ' +
                 (switching ? 'switching ' : '') +
-                (!messages.length && !partial && !isTurnLive ? 'empty' : '') +
+                (!messages.length && !pendingUserMsg && !partial && !isTurnLive ? 'empty' : '') +
                 (settings ? ' settings-open' : '')
               }
               aria-label={tr('sidebar.conversations')}
               aria-busy={switching}
             >
-              {!messages.length && !partial && !isTurnLive && (
+              {!messages.length && !pendingUserMsg && !partial && !isTurnLive && (
                 <div className="welcome">
                   <div className="mark">π</div>
                   <h2>{tr('welcome.title')}</h2>
@@ -2242,7 +2289,7 @@ function App() {
               </div>
             </section>
 
-            {!atBottom && (messages.length > 0 || partial) && (
+            {!atBottom && (messages.length > 0 || Boolean(pendingUserMsg) || partial) && (
               <button type="button" className="jump-bottom" onClick={scrollToBottom}>
                 {busy || partial ? tr('thread.jumpNew') : tr('thread.jumpBottom')}
               </button>
