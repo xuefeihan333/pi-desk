@@ -327,7 +327,7 @@ export function Sidebar({
             title={tr('header.settingsTitle')}
             onClick={onToggleSettings}
           >
-            <SettingsIcon size={15} />
+            <SettingsIcon size={18} />
           </button>
         )}
       </footer>
