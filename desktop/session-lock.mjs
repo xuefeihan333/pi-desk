@@ -139,6 +139,7 @@ export function acquireSessionLock(lockDir, sessionFile, { owner = process.pid, 
   let released = false;
   return {
     path,
+    sessionFile: resolve(sessionFile),
     release() {
       if (released) return;
       guarded(

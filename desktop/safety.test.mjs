@@ -215,3 +215,30 @@ test('会话锁：死亡 PID 遗留的 guard 目录可安全恢复，无 owner �
     rmSync(d, { recursive: true, force: true });
   }
 });
+
+test('会话锁：返回 lock.sessionFile 且切换会话时必须释放旧锁', () => {
+  const d = dir();
+  const fileA = join(d, 'session-a.jsonl');
+  const fileB = join(d, 'session-b.jsonl');
+  const locks = join(d, 'locks');
+  try {
+    writeFileSync(fileA, '');
+    writeFileSync(fileB, '');
+    const lockA = acquireSessionLock(locks, fileA, { owner: process.pid, label: 'worker' });
+    assert.equal(lockA.sessionFile, fileA);
+
+    // Simulate new_thread bug where worker.sessionFile changed before lockWorker ran.
+    const worker = { sessionFile: fileB, lock: lockA };
+    const nextLock = acquireSessionLock(locks, fileB, { owner: process.pid, label: 'worker' });
+    assert.notEqual(worker.lock.sessionFile, nextLock.sessionFile);
+    worker.lock.release();
+    worker.lock = nextLock;
+
+    // Session A must now be cleanly unlocked and re-acquirable.
+    const reacquiredA = acquireSessionLock(locks, fileA, { owner: process.pid, label: 'worker-reopen' });
+    reacquiredA.release();
+    worker.lock.release();
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});

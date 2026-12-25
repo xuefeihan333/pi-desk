@@ -382,9 +382,17 @@ function evictIdleWorkers() {
 }
 
 function lockWorker(worker, file) {
-  if (!file) return;
+  if (!file) {
+    worker.lock?.release();
+    worker.lock = null;
+    worker.sessionFile = undefined;
+    return;
+  }
   const next = sessionKey(file);
-  if (worker.sessionFile && sessionKey(worker.sessionFile) === next && worker.lock) return;
+  if (worker.lock && worker.lock.sessionFile && sessionKey(worker.lock.sessionFile) === next) {
+    worker.sessionFile = resolve(file);
+    return;
+  }
   const lock = acquireSessionLock(join(runtime.agentDir, 'desktop-locks'), next, { label: `PI · ${worker.key}` });
   worker.lock?.release();
   worker.lock = lock;
@@ -1018,7 +1026,10 @@ async function chooseWorkerSessionOnce(file) {
           onPublish: (opts) => publishSnapshot(reusable, opts),
         });
         if (outcome.reused) return outcome.snapshot;
-        if (outcome.error?.name === 'SessionLockError') throw outcome.error;
+        if (outcome.error?.name === 'SessionLockError') {
+          diagnostics.write('error', `switch:${reusable.key}`, outcome.error.message);
+          throw outcome.error;
+        }
       } finally {
         reusable.suppressUiPrompts = false;
         reusable.suppressUiPromptsUntil = Date.now() + 800;
@@ -1222,7 +1233,6 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
     ) {
       const outcome = await tryReuseIdleWorker(currentWorker, 'new_session', {}, async (w) => {
         const state = await w.bridge.request('get_state');
-        w.sessionFile = state.sessionFile;
         lockWorker(w, state.sessionFile);
         sessionCache.invalidate();
       });
