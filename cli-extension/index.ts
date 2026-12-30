@@ -60,6 +60,9 @@ export default function piDeskExtension(pi: any) {
           stdio: "ignore",
           windowsHide: true,
         });
+        child.on("error", (error: any) => {
+          ctx.ui?.notify?.(`Failed to launch PI Desk: ${error?.message || String(error)}`, "error");
+        });
         child.unref();
         ctx.ui?.notify?.(
           args.length ? "Launching PI Desk with the current session..." : "Launching PI Desk...",

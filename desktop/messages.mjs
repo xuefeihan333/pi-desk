@@ -198,6 +198,7 @@ function buildBranchEntries(index) {
  */
 export function readSessionIndexIncremental(sessionFile) {
   if (!sessionFile || typeof sessionFile !== 'string') return null;
+  const cacheKey = process.platform === 'win32' ? sessionFile.replaceAll('\\', '/').toLowerCase() : sessionFile;
   let st;
   try {
     if (!existsSync(sessionFile)) return null;
@@ -206,9 +207,9 @@ export function readSessionIndexIncremental(sessionFile) {
     return null;
   }
 
-  const prev = sessionIndexCache.get(sessionFile);
+  const prev = sessionIndexCache.get(cacheKey);
   if (prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs) {
-    touchCache(sessionIndexCache, sessionFile, prev);
+    touchCache(sessionIndexCache, cacheKey, prev);
     return prev;
   }
 
@@ -267,7 +268,7 @@ export function readSessionIndexIncremental(sessionFile) {
     index.mtimeMs = st.mtimeMs;
     index.headSig = headSig;
     index.version += 1;
-    touchCache(sessionIndexCache, sessionFile, index);
+    touchCache(sessionIndexCache, cacheKey, index);
     return index;
   } catch {
     return null;
@@ -302,22 +303,23 @@ export function clearCompactedTranscriptCache() {
 export function readCompactedFullTranscript(sessionFile) {
   const index = readSessionIndexIncremental(sessionFile);
   if (!index) return null;
+  const cacheKey = process.platform === 'win32' ? sessionFile.replaceAll('\\', '/').toLowerCase() : sessionFile;
 
-  const hit = compactTranscriptCache.get(sessionFile);
+  const hit = compactTranscriptCache.get(cacheKey);
   if (hit && hit.version === index.version) {
-    touchCache(compactTranscriptCache, sessionFile, hit);
+    touchCache(compactTranscriptCache, cacheKey, hit);
     return hit.value;
   }
 
   const { branch } = buildBranchEntries(index);
   if (!branch.length || !branch.some((entry) => entry.type === 'compaction')) {
-    touchCache(compactTranscriptCache, sessionFile, { version: index.version, value: null });
+    touchCache(compactTranscriptCache, cacheKey, { version: index.version, value: null });
     return null;
   }
 
   const messages = projectSessionBranchEntries(branch);
   const value = messages.length ? messages : null;
-  touchCache(compactTranscriptCache, sessionFile, { version: index.version, value });
+  touchCache(compactTranscriptCache, cacheKey, { version: index.version, value });
   return value;
 }
 
