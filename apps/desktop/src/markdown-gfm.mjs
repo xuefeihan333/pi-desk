@@ -1,6 +1,6 @@
 const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 const TASK_RE = /^\[( |x|X)\]\s+/;
-const INLINE_TOKEN_RE = /(~~([^~\n]+)~~)|(https?:\/\/[^\s<>)"]+)/g;
+const INLINE_TOKEN_RE = /(~~([^~\n]+)~~)|(https?:\/\/[^\s<>"]+)/g;
 
 function splitTableRow(line) {
   let trimmed = line.trim();
