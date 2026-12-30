@@ -23,6 +23,30 @@ test('redactSecrets masks API keys, bearer tokens, and key=value secrets', () =>
   assert.match(clean, /\[redacted\]/);
 });
 
+test('redactSecrets covers additional provider credential formats', () => {
+  const cases = [
+    // Split literals so secret scanners do not flag synthetic test fixtures.
+    ['OpenAI project key', 'sk-proj-' + 'abcdefghijklmnopqrstuvwxyz0123'],
+    ['Anthropic admin key', 'sk-ant-' + 'admin01-abcdefghijklmnop'],
+    ['Stripe live key', 'sk_' + 'live_' + 'abcdefghijklmnopqrstuvwx'],
+    ['AWS access key id', 'AKIA' + 'IOSFODNN7EXAMPLE'],
+    ['Slack bot token', 'xoxb-' + '123456789012-1234567890123-abcdefghijklmnopqrstuvwx'],
+    ['Google OAuth token', 'ya29.' + 'a0AfH6SMBabcdefghijklmnop'],
+    ['HuggingFace token', 'hf_' + 'abcdefghijklmnopqrstuvwxyz0123'],
+    [
+      'standalone JWT',
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + 'eyJzdWIiOiIxMjM0NTY3ODkwIn0.' + 'abcdef',
+    ],
+    ['Basic auth header', 'Basic dXNlcjpwYXNzd29yZDEyMw=='],
+    ['Azure account key', 'AccountKey=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF'],
+  ];
+  for (const [name, secret] of cases) {
+    const clean = redactSecrets(`provider error: ${secret}`);
+    assert.notEqual(clean, `provider error: ${secret}`, `${name} should be redacted`);
+    assert.match(clean, /\[redacted/, `${name} should use a redaction marker`);
+  }
+});
+
 test('diagnostics logger writes, rotates, reads tail, and formats summary', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pi-diag-'));
   try {
