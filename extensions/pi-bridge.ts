@@ -24,6 +24,24 @@ interface PlanLimit {
 export default function (pi: any) {
 	let planLimits: { provider: string; limits: PlanLimit[] } | undefined;
 
+	// Some upstreams (especially Responses -> Chat Completions gateways) emit tool_call
+	// deltas with empty `id`/`name`. Persisted into history, those break subsequent turns
+	// on strict providers ("Missing required parameter: input[N].call_id", or orphan
+	// function_call_output errors). Repair the transcript before every LLM call.
+	pi.on("context", (event: any) => {
+		try {
+			if (!Array.isArray(event?.messages)) return undefined;
+			const repaired = sanitizeToolHistory(event.messages);
+			// Pi replaces the visible transcript with whatever we return. An empty
+			// result would therefore wipe the whole conversation, so keep the
+			// original history instead of handing back an empty list.
+			if (repaired.length === 0 && event.messages.length > 0) return undefined;
+			return { messages: repaired };
+		} catch {
+			return undefined;
+		}
+	});
+
 	if (typeof pi.registerCommand === "function") {
 		pi.registerCommand("pi-navigate", {
 			description: "Internal: PI Desktop session tree navigation",
@@ -148,6 +166,117 @@ export default function (pi: any) {
 		planLimits = { provider: ctx?.model?.provider ?? event?.provider ?? "", limits };
 		publish(ctx);
 	});
+}
+
+/**
+ * Ensures assistant toolCall blocks and toolResult messages are strictly paired
+ * and carry non-empty, unique ids/names. Drops orphan toolResults and synthesizes
+ * error toolResults for unanswered toolCalls so neither Chat Completions nor
+ * Responses API rejects the conversation history.
+ */
+export function sanitizeToolHistory(messages: any[]): any[] {
+	if (!Array.isArray(messages)) return [];
+	const usedIds = new Set<string>();
+	const result: any[] = [];
+	const idPrefix = `call_repair_${Date.now().toString(36)}`;
+	let seq = 0;
+	const nextId = () => {
+		let id = `${idPrefix}_${(seq++).toString(36)}`;
+		while (usedIds.has(id)) id = `${id}x`;
+		return id;
+	};
+	const isToolResult = (m: any) => m && m.role === "toolResult";
+
+	for (let i = 0; i < messages.length; i++) {
+		const msg = messages[i];
+		if (!msg) continue;
+
+		if (msg.role === "assistant" && Array.isArray(msg.content) && msg.content.some((b: any) => b?.type === "toolCall")) {
+			const calls: Array<{ id: string; name: string }> = [];
+			let msgChanged = false;
+			const newContent = msg.content.map((block: any) => {
+				if (block?.type !== "toolCall") return block;
+				let id = typeof block.id === "string" ? block.id.trim() : "";
+				if (!id || usedIds.has(id)) {
+					id = nextId();
+					msgChanged = true;
+				}
+				usedIds.add(id);
+				let name = typeof block.name === "string" ? block.name.trim() : "";
+				if (!name) {
+					name = "unknown_tool";
+					msgChanged = true;
+				}
+				calls.push({ id, name });
+				return id !== block.id || name !== block.name ? { ...block, id, name } : block;
+			});
+			result.push(msgChanged ? { ...msg, content: newContent } : msg);
+
+			const rawResults: any[] = [];
+			while (i + 1 < messages.length && isToolResult(messages[i + 1])) {
+				rawResults.push(messages[i + 1]);
+				i++;
+			}
+
+			// Match explicit non-empty ids first, then pair unmatched results positionally.
+			const matchedResultToCall = new Map<number, number>();
+			const usedCallIdx = new Set<number>();
+			for (let r = 0; r < rawResults.length; r++) {
+				const tid = typeof rawResults[r]?.toolCallId === "string" ? rawResults[r].toolCallId.trim() : "";
+				if (!tid) continue;
+				const cIdx = calls.findIndex((c, idx) => c.id === tid && !usedCallIdx.has(idx));
+				if (cIdx !== -1) {
+					matchedResultToCall.set(r, cIdx);
+					usedCallIdx.add(cIdx);
+				}
+			}
+			let nextFreeCall = 0;
+			for (let r = 0; r < rawResults.length; r++) {
+				let cIdx = matchedResultToCall.get(r);
+				if (cIdx === undefined) {
+					while (nextFreeCall < calls.length && usedCallIdx.has(nextFreeCall)) nextFreeCall++;
+					if (nextFreeCall < calls.length) {
+						cIdx = nextFreeCall;
+						usedCallIdx.add(cIdx);
+					}
+				}
+				if (cIdx === undefined) continue; // Drop orphan or duplicate toolResult.
+				const call = calls[cIdx];
+				const raw = rawResults[r];
+				result.push(
+					raw.toolCallId !== call.id || !raw.toolName
+						? { ...raw, toolCallId: call.id, toolName: raw.toolName || call.name }
+						: raw,
+				);
+			}
+
+			// Synthesize error results for any unanswered toolCall so no dangling call remains.
+			for (let c = 0; c < calls.length; c++) {
+				if (usedCallIdx.has(c)) continue;
+				result.push({
+					role: "toolResult",
+					toolCallId: calls[c].id,
+					toolName: calls[c].name,
+					content: [
+						{
+							type: "text",
+							text: "Tool result was not recorded (execution was interrupted or the upstream returned an invalid tool call).",
+						},
+					],
+					isError: true,
+					timestamp: Date.now(),
+				});
+			}
+			continue;
+		}
+
+		// A toolResult not immediately attached to an assistant toolCall turn is an orphan.
+		if (isToolResult(msg)) continue;
+
+		result.push(msg);
+	}
+
+	return result;
 }
 
 interface Usage {
