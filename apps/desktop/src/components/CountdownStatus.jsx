@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { useI18n } from '../i18n-context.jsx';
 
 /**
  * Isolated countdown badge: only ticks every second while a retry countdown
  * is active, preventing root App re-renders during normal idle/streaming use.
  */
-export function CountdownStatus({ status, busy, retryAt }) {
+export const CountdownStatus = memo(function CountdownStatus({ status, busy, retryAt }) {
   const { tr } = useI18n();
   const [now, setNow] = useState(() => Date.now());
   const activeCountdown = retryAt > now;
@@ -61,4 +61,4 @@ export function CountdownStatus({ status, busy, retryAt }) {
       <span>{statusText}</span>
     </span>
   );
-}
+});

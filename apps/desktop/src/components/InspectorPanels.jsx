@@ -1,8 +1,12 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { classifyTool, thinkingLabel } from '../process-display.mjs';
 import { useI18n } from '../i18n-context.jsx';
 
-export function InspectorPanels({
+function normPath(p) {
+  return typeof p === 'string' ? p.replaceAll('\\', '/').toLowerCase() : '';
+}
+
+export const InspectorPanels = memo(function InspectorPanels({
   settings,
   skills,
   pluginsOpen,
@@ -177,7 +181,7 @@ export function InspectorPanels({
                 <div className="recent-workspaces-title">{tr('settings.recentWorkspaces')}</div>
                 <div className="recent-workspaces-list">
                   {recentWorkspaces.map((dir) => {
-                    const isCurrent = dir.toLowerCase() === String(snapshot?.cwd || '').toLowerCase();
+                    const isCurrent = normPath(dir) === normPath(snapshot?.cwd);
                     const shortName = formatRecentLabel(dir);
                     return (
                       <button
@@ -387,4 +391,4 @@ export function InspectorPanels({
       )}
     </>
   );
-}
+});

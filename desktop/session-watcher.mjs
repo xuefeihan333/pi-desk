@@ -121,7 +121,9 @@ export function createSessionWatcher({
       if (closed) return;
       closed = true;
       if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = null;
       if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = null;
       clearInterval(pollTimer);
       try {
         fsWatcher?.close();

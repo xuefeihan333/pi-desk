@@ -42,7 +42,7 @@ export function UiDialog({ request: r, onRespond }) {
             void answer({ cancelled: true });
           }
           if (e.key === 'Tab') {
-            const els = e.currentTarget.querySelectorAll('button:not(:disabled), textarea, select');
+            const els = e.currentTarget.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea, select');
             const first = els[0];
             const last = els[els.length - 1];
             if (e.shiftKey && document.activeElement === first) {
@@ -71,6 +71,12 @@ export function UiDialog({ request: r, onRespond }) {
             placeholder={r.placeholder}
             rows={r.method === 'editor' ? 8 : 3}
             onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent?.isComposing && e.keyCode !== 229) {
+                e.preventDefault();
+                void answer({ value });
+              }
+            }}
           />
         ) : null}
         {error && <p role="alert">{error}</p>}

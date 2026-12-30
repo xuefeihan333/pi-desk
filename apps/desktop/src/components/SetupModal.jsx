@@ -33,10 +33,17 @@ export function SetupModal({
   const { tr } = useI18n();
   const [copied, setCopied] = useState(false);
   const logRef = useRef(null);
+  const copyTimerRef = useRef(0);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [logs]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   if (!open) return null;
 
@@ -67,7 +74,8 @@ export function SetupModal({
       ?.writeText(commandText)
       .then(() => {
         setCopied(true);
-        setTimeout(() => setCopied(false), 1600);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopied(false), 1600);
       })
       .catch(() => {});
   }
@@ -79,7 +87,18 @@ export function SetupModal({
         if (!installing && e.target === e.currentTarget) onClose?.();
       }}
     >
-      <section className="dialog setup-dialog" role="dialog" aria-modal="true" aria-label={tr('setup.title')}>
+      <section
+        className="dialog setup-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={tr('setup.title')}
+        onKeyDown={(e) => {
+          if (!installing && e.key === 'Escape') {
+            e.preventDefault();
+            onClose?.();
+          }
+        }}
+      >
         <div className="setup-head">
           <div>
             <h2>{tr('setup.title')}</h2>
