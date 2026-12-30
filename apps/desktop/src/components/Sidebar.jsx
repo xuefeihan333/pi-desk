@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { memo, useMemo, useState } from 'react';
 import { groupSessionsByDate } from '../process-display.mjs';
 import { useI18n } from '../i18n-context.jsx';
 import {
@@ -37,7 +37,7 @@ const STATE_KEY = {
   running: 'sidebar.stateRunning',
 };
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   snapshot,
   activeKey,
   current,
@@ -80,7 +80,8 @@ export function Sidebar({
 
   function renderSessionRow(s) {
     const isArchived = Boolean(s.effectiveArchived ?? s.archived);
-    const isCurrent = s.sessionKey === activeKey || s.path === current?.sessionFile;
+    const sameFile = Boolean(s.path && current?.sessionFile && s.path.toLowerCase() === current.sessionFile.toLowerCase());
+    const isCurrent = s.sessionKey === activeKey || sameFile;
     const stateCode = sessionConnectionState(s);
     const stateLabel = stateCode ? tr(STATE_KEY[stateCode]) : '';
     const showWorkspaceTag = sessionScope === 'all' && s.cwd;
@@ -109,7 +110,7 @@ export function Sidebar({
           className="session-open"
           onClick={() => onSwitchSession(s)}
           onDoubleClick={() => onRenameSession?.(s)}
-          aria-current={s.path === current?.sessionFile ? 'page' : undefined}
+          aria-current={isCurrent ? 'page' : undefined}
         >
           <span className="session-title-line">{fullTitle}</span>
           <small className="session-meta-line">
@@ -333,4 +334,4 @@ export function Sidebar({
       </footer>
     </aside>
   );
-}
+});

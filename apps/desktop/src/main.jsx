@@ -1,22 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { retryDesktopConnection } from './retry-action.mjs';
-import {
-  applyPromptOutcomeToQueue,
-  clearSteerItems,
-  removeDeliveredSteer,
-  resolvePromptDisposition,
-} from './queue-policy.mjs';
-import {
-  isUserScrollUpWheel,
-  resolveScrollFollowState,
-} from './scroll-policy.mjs';
 import {
   formatExtensionContent,
   formatShortWorkspace,
   isSessionEffectivelyArchived,
   parseSubagentWidgets,
-  suggestSessionTitle,
 } from './process-display.mjs';
 import { Sidebar } from './components/Sidebar.jsx';
 import { Message, convertToolsToSteps, groupTranscriptMessages, textOf } from './components/MessageView.jsx';
@@ -31,9 +19,15 @@ import { DiagnosticsModal } from './components/DiagnosticsModal.jsx';
 import { BranchIcon, CloseIcon, EditIcon, PlusIcon, SidebarIcon, SparkleIcon } from './components/Icons.jsx';
 import { normalizeLang, t as translate } from './i18n.mjs';
 import { I18nProvider } from './i18n-context.jsx';
+import { useAutoScroll } from './hooks/useAutoScroll.js';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts.js';
+import { useComposerQueue } from './hooks/useComposerQueue.js';
+import { useRpcEvents } from './hooks/useRpcEvents.js';
+import { useSessionController } from './hooks/useSessionController.js';
 import './style.css';
 
 const api = window.harbor;
+const EMPTY_ARRAY = [];
 
 function parseUsage(value) {
   try {
@@ -41,6 +35,10 @@ function parseUsage(value) {
   } catch {
     return null;
   }
+}
+
+function normPath(p) {
+  return typeof p === 'string' ? p.replaceAll('\\', '/').toLowerCase() : '';
 }
 
 function App() {
@@ -59,9 +57,6 @@ function App() {
   const [error, setError] = useState('');
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState([]);
-  const [queuedBySession, setQueuedBySession] = useState({});
-  const [pendingModelBySession, setPendingModelBySession] = useState({});
-  const [pendingThinkingBySession, setPendingThinkingBySession] = useState({});
   const [settings, setSettings] = useState(false);
   const [skills, setSkills] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
@@ -110,7 +105,6 @@ function App() {
   const [compacting, setCompacting] = useState({ active: false, startedAt: 0 });
   const [cliSyncAt, setCliSyncAt] = useState(0);
   const [toasts, setToasts] = useState([]);
-  const [atBottom, setAtBottom] = useState(true);
   const [threadSearchOpen, setThreadSearchOpen] = useState(false);
   const [threadSearch, setThreadSearch] = useState('');
   const [threadMatchIndex, setThreadMatchIndex] = useState(0);
@@ -128,7 +122,7 @@ function App() {
       return 'zh';
     }
   });
-  const tr = (key, vars) => translate(lang, key, vars);
+  const tr = useCallback((key, vars) => translate(lang, key, vars), [lang]);
   const trRef = useRef(tr);
   trRef.current = tr;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -139,15 +133,7 @@ function App() {
     }
   });
 
-  const end = useRef();
-  const threadRef = useRef();
-  const messagesContainerRef = useRef();
-  const wasAtBottom = useRef(true);
-  const autoFollowRef = useRef(true);
-  const programmaticScrollRef = useRef(false);
-  const bottomPinRafRef = useRef(0);
   const switchingRef = useRef(false);
-  const stream = useRef(null);
   const snapshotRef = useRef();
   const pending = useRef(false);
   const pendingOps = useRef(0);
@@ -159,20 +145,14 @@ function App() {
   const selectionEpoch = useRef(0);
   const drafts = useRef(new Map());
   const draftRevisions = useRef(new Map());
-  const pendingBottomPinKey = useRef('');
   const composerRef = useRef();
   const threadSearchRef = useRef();
   const sessionListEpoch = useRef(0);
-  const streamFrame = useRef(0);
-  const streamTimer = useRef(0);
-  const streamLastFlushAt = useRef(0);
-  const pendingModelRef = useRef({});
-  const pendingThinkingRef = useRef({});
-  const applyingPendingRef = useRef(new Set());
-  const queuedBySessionRef = useRef({});
-  const abortedSessionsRef = useRef(new Set());
-  const flushingQueueRef = useRef(new Set());
   const busyRef = useRef(false);
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const levelsRef = useRef(levels);
+  levelsRef.current = levels;
   const quoteHandlerRef = useRef();
   const forkHandlerRef = useRef();
   const toastSeq = useRef(0);
@@ -180,279 +160,116 @@ function App() {
   const autoTitledSessions = useRef(new Set());
   const aiTitledSessions = useRef(new Set());
   const manuallyRenamedSessions = useRef(new Set());
+  const clearStreamRef = useRef(() => {});
+  const switchSessionRef = useRef(async () => {});
 
-  function updateSessionQueue(key, updater) {
-    const prev = queuedBySessionRef.current[key] || [];
-    const next = updater(prev);
-    queuedBySessionRef.current = { ...queuedBySessionRef.current, [key]: next };
-    setQueuedBySession((old) => ({ ...old, [key]: next }));
-    return next;
-  }
+  const {
+    atBottom,
+    setAtBottom,
+    end,
+    threadRef,
+    messagesContainerRef,
+    wasAtBottom,
+    autoFollowRef,
+    pendingBottomPinKey,
+    pinToBottom,
+    handleThreadWheel,
+    handleThreadPointerDown,
+    updateScrollPosition,
+    scrollToBottom,
+  } = useAutoScroll({ activeKey, messages, partial, tools, switching, switchingRef });
 
-  async function applyPendingSwitches(settledKey) {
-    if (!settledKey || applyingPendingRef.current.has(settledKey)) return;
-    const nextModel = pendingModelRef.current[settledKey];
-    const nextThinking = pendingThinkingRef.current[settledKey];
-    if (!nextModel && !nextThinking) return;
-    applyingPendingRef.current.add(settledKey);
-    try {
-      let availableLevels = settledKey === activeKeyRef.current ? levels : null;
-      let modelApplied = !nextModel;
-      if (nextModel) {
-        try {
-          await cmd('set_model', { sessionKey: settledKey, provider: nextModel.provider, modelId: nextModel.modelId });
-          const result = await cmd('get_available_thinking_levels', { sessionKey: settledKey });
-          if (Array.isArray(result?.levels)) {
-            availableLevels = result.levels;
-            if (settledKey === activeKeyRef.current) setLevels(result.levels);
-          }
-          delete pendingModelRef.current[settledKey];
-          setPendingModelBySession((old) => {
-            if (!old[settledKey]) return old;
-            const copy = { ...old };
-            delete copy[settledKey];
-            return copy;
-          });
-          modelApplied = true;
-        } catch (err) {
-          pushToast(trRef.current('toast.modelSwitchFailed', { error: err?.message || String(err) }), 'error');
-        }
-      }
-      if (nextThinking && modelApplied) {
-        if (nextModel && Array.isArray(availableLevels) && availableLevels.length > 0 && !availableLevels.includes(nextThinking)) {
-          delete pendingThinkingRef.current[settledKey];
-          setPendingThinkingBySession((old) => {
-            if (!old[settledKey]) return old;
-            const copy = { ...old };
-            delete copy[settledKey];
-            return copy;
-          });
-          pushToast(trRef.current('toast.thinkingUnsupported', { label: nextThinking }), 'info');
-        } else {
-          try {
-            await cmd('set_thinking_level', { sessionKey: settledKey, level: nextThinking });
-            delete pendingThinkingRef.current[settledKey];
-            setPendingThinkingBySession((old) => {
-              if (!old[settledKey]) return old;
-              const copy = { ...old };
-              delete copy[settledKey];
-              return copy;
-            });
-          } catch (err) {
-            pushToast(trRef.current('toast.thinkingSwitchFailed', { error: err?.message || String(err) }), 'error');
-          }
-        }
-      }
-    } finally {
-      applyingPendingRef.current.delete(settledKey);
-    }
-  }
+  useEffect(() => {
+    switchingRef.current = switching;
+  }, [switching]);
 
-  async function flushNextQueued(settledKey) {
-    if (!settledKey) return;
-    // Clear any in-flight steer items that completed with the turn.
-    updateSessionQueue(settledKey, clearSteerItems);
-    if (abortedSessionsRef.current.has(settledKey)) {
-      abortedSessionsRef.current.delete(settledKey);
-      return;
-    }
-    if (flushingQueueRef.current.has(settledKey)) return;
-    const pending = queuedBySessionRef.current[settledKey] || [];
-    const nextItem = pending.find((item) => item.mode === 'followUp');
-    if (!nextItem) return;
-    flushingQueueRef.current.add(settledKey);
-    updateSessionQueue(settledKey, (list) => list.filter((item) => item.id !== nextItem.id));
-    if (settledKey === activeKeyRef.current) {
-      setBusy(true);
-      busyRef.current = true;
-      setTurnStartedAt(Date.now());
-    }
-    try {
-      const result = await cmd('prompt', {
-        sessionKey: settledKey,
-        message: nextItem.text,
-        ...(nextItem.images?.length ? { images: nextItem.images } : {}),
-      });
-      const outcome = resolvePromptDisposition(result?.disposition, { wasBusy: false });
-      updateSessionQueue(settledKey, (list) =>
-        applyPromptOutcomeToQueue(list, {
-          id: nextItem.id,
-          item: nextItem,
-          disposition: result?.disposition,
-          wasBusy: false,
-        }),
-      );
-      if (settledKey === activeKeyRef.current) {
-        if (outcome.busy === false) {
-          setBusy(false);
-          busyRef.current = false;
-          setTurnStartedAt(0);
-        } else if (outcome.busy === true) {
-          setBusy(true);
-          busyRef.current = true;
-          setTurnStartedAt((old) => old || Date.now());
-        }
-      }
-    } catch (err) {
-      // Restore item to the front of the queue so nothing is silently lost.
-      updateSessionQueue(settledKey, (list) => [nextItem, ...list]);
-      if (settledKey === activeKeyRef.current) {
-        setBusy(false);
-        busyRef.current = false;
-        setTurnStartedAt(0);
-      }
-      pushToast(err?.message || String(err), 'error');
-    } finally {
-      flushingQueueRef.current.delete(settledKey);
-    }
-  }
-
-  async function steerQueuedItem(id) {
-    const key = activeKeyRef.current;
-    const item = (queuedBySessionRef.current[key] || []).find((entry) => entry.id === id);
-    if (!item || status !== 'connected') return;
-    abortedSessionsRef.current.delete(key);
-    const isNowBusy = busyRef.current;
-    if (isNowBusy) {
-      updateSessionQueue(key, (list) => list.map((entry) => (entry.id === id ? { ...entry, mode: 'steer' } : entry)));
-    } else {
-      updateSessionQueue(key, (list) => list.filter((entry) => entry.id !== id));
-      setBusy(true);
-      busyRef.current = true;
-      setTurnStartedAt(Date.now());
-    }
-    try {
-      const result = await cmd('prompt', {
-        sessionKey: key,
-        message: item.text,
-        ...(item.images?.length ? { images: item.images } : {}),
-        ...(isNowBusy ? { streamingBehavior: 'steer' } : {}),
-      });
-      const outcome = resolvePromptDisposition(result?.disposition, { wasBusy: isNowBusy });
-      updateSessionQueue(key, (list) =>
-        applyPromptOutcomeToQueue(list, {
-          id,
-          item,
-          disposition: result?.disposition,
-          wasBusy: isNowBusy,
-        }),
-      );
-      if (activeKeyRef.current === key) {
-        if (outcome.busy === false) {
-          setBusy(false);
-          busyRef.current = false;
-          setTurnStartedAt(0);
-          setPendingUserMsg((old) => (old?.sessionKey === key ? null : old));
-        } else if (outcome.busy === true) {
-          setBusy(true);
-          busyRef.current = true;
-          setTurnStartedAt((old) => old || Date.now());
-        }
-      }
-    } catch (err) {
-      if (isNowBusy) {
-        updateSessionQueue(key, (list) => list.map((entry) => (entry.id === id ? { ...entry, mode: 'followUp' } : entry)));
-      } else {
-        updateSessionQueue(key, (list) => [item, ...list]);
-        setBusy(false);
-        busyRef.current = false;
-        setTurnStartedAt(0);
-      }
-      pushToast(err?.message || String(err), 'error');
-    }
-  }
-
-  function removeQueuedItem(id) {
-    const key = activeKeyRef.current;
-    updateSessionQueue(key, (list) => list.filter((entry) => entry.id !== id));
-  }
-
-  function dismissToast(id) {
+  const dismissToast = useCallback((id) => {
     const timer = toastTimers.current.get(id);
     if (timer) {
       clearTimeout(timer);
       toastTimers.current.delete(id);
     }
     setToasts((old) => old.filter((item) => item.id !== id));
-  }
+  }, []);
 
-  function pushToast(text, tone = 'info') {
+  const pushToast = useCallback((text, tone = 'info') => {
     const id = ++toastSeq.current;
     setToasts((old) => [...old.slice(-2), { id, text, tone }]);
     if (tone !== 'error') {
       const timer = setTimeout(() => dismissToast(id), 2600);
       toastTimers.current.set(id, timer);
     }
-  }
+  }, [dismissToast]);
+  const pushToastRef = useRef(pushToast);
+  pushToastRef.current = pushToast;
 
-  function focusComposer() {
+  const focusComposer = useCallback(() => {
     requestAnimationFrame(() => composerRef.current?.focus());
-  }
+  }, []);
 
-  function streamThrottleMs(msg) {
-    const content = Array.isArray(msg?.content) ? msg.content : [];
-    let len = 0;
-    for (const part of content) {
-      if (part?.type === 'text' && typeof part.text === 'string') len += part.text.length;
-      else if (part?.type === 'thinking' && typeof part.thinking === 'string') len += part.thinking.length;
-    }
-    if (len > 4000) return 140;
-    if (len > 1200) return 90;
-    return 50;
-  }
-
-  function flushStreamRender() {
-    if (streamTimer.current) {
-      clearTimeout(streamTimer.current);
-      streamTimer.current = 0;
-    }
-    if (streamFrame.current) {
-      cancelAnimationFrame(streamFrame.current);
-      streamFrame.current = 0;
-    }
-    streamLastFlushAt.current = performance.now();
-    if (stream.current) setPartial(stream.current);
-  }
-
-  function queueStreamRender() {
-    if (streamTimer.current || streamFrame.current) return;
-    const interval = streamThrottleMs(stream.current);
-    const elapsed = performance.now() - streamLastFlushAt.current;
-    const delay = Math.max(0, interval - elapsed);
-    if (delay > 0) {
-      streamTimer.current = setTimeout(() => {
-        streamTimer.current = 0;
-        streamFrame.current = requestAnimationFrame(() => {
-          streamFrame.current = 0;
-          streamLastFlushAt.current = performance.now();
-          if (stream.current) setPartial(stream.current);
-        });
-      }, delay);
-      return;
-    }
-    streamFrame.current = requestAnimationFrame(() => {
-      streamFrame.current = 0;
-      streamLastFlushAt.current = performance.now();
-      if (stream.current) setPartial(stream.current);
-    });
-  }
-
-  function clearStream() {
-    if (streamTimer.current) clearTimeout(streamTimer.current);
-    streamTimer.current = 0;
-    if (streamFrame.current) cancelAnimationFrame(streamFrame.current);
-    streamFrame.current = 0;
-    stream.current = null;
-    setPartial(null);
-  }
-
-  function updateDraft(key, value) {
+  const updateDraft = useCallback((key, value) => {
     draftRevisions.current.set(key, (draftRevisions.current.get(key) || 0) + 1);
     drafts.current.set(key, value);
     return draftRevisions.current.get(key);
-  }
+  }, []);
 
-  function apply(s) {
+  const invoke = useCallback(async (method, value) => {
+    try {
+      return await api.invoke(method, value);
+    } catch (e) {
+      setError(e.message.replace(/^Error invoking remote method '[^']+': Error: /, ''));
+      throw e;
+    }
+  }, []);
+
+  const run = useCallback(async (fn) => {
+    pendingOps.current += 1;
+    setWorking(true);
+    setError('');
+    try {
+      await fn();
+    } catch {
+      // Error banner already updated by invoke()
+    } finally {
+      pendingOps.current = Math.max(0, pendingOps.current - 1);
+      setWorking(pendingOps.current > 0);
+    }
+  }, []);
+
+  const cmd = useCallback(
+    (type, value = {}) => invoke('command', { type, sessionKey: activeKeyRef.current, ...value }),
+    [invoke],
+  );
+  const cmdRef = useRef(cmd);
+  cmdRef.current = cmd;
+
+  const {
+    queuedBySession,
+    pendingModelBySession,
+    pendingThinkingBySession,
+    abortedSessionsRef,
+    updateSessionQueue,
+    queuePendingModel,
+    queuePendingThinking,
+    applyPendingSwitches,
+    flushNextQueued,
+    steerQueuedItem,
+    removeQueuedItem,
+  } = useComposerQueue({
+    activeKeyRef,
+    busyRef,
+    statusRef,
+    levelsRef,
+    setLevels,
+    setBusy,
+    setTurnStartedAt,
+    setPendingUserMsg,
+    cmdRef,
+    pushToastRef,
+    trRef,
+  });
+
+  const apply = useCallback((s) => {
     if (!s) return;
     const key = s.sessionKey || '';
     const previous = latest.current.get(key) || { revision: -1, sequence: -1 };
@@ -461,7 +278,7 @@ function App() {
     const prevKey = activeKeyRef.current;
     setActiveKey(key);
     if (prevKey !== key) {
-      clearStream();
+      clearStreamRef.current();
       setPendingUserMsg(null);
       setTools({});
       setNotices(s.notices || {});
@@ -507,32 +324,13 @@ function App() {
     } else {
       setUntestedNotice(null);
     }
-  }
+  }, [autoFollowRef, pendingBottomPinKey, setAtBottom, wasAtBottom]);
 
-  const invoke = async (method, value) => {
-    try {
-      return await api.invoke(method, value);
-    } catch (e) {
-      setError(e.message.replace(/^Error invoking remote method '[^']+': Error: /, ''));
-      throw e;
-    }
-  };
+  const applyCurrent = useCallback((s) => {
+    if (s?.sessionKey === activeKeyRef.current) apply(s);
+  }, [apply]);
 
-  const run = async (fn) => {
-    pendingOps.current += 1;
-    setWorking(true);
-    setError('');
-    try {
-      await fn();
-    } catch {
-      // Error banner already updated by invoke()
-    } finally {
-      pendingOps.current = Math.max(0, pendingOps.current - 1);
-      setWorking(pendingOps.current > 0);
-    }
-  };
-
-  function recordPlugin(event) {
+  const recordPlugin = useCallback((event) => {
     if (event.type === 'extension_ui_request' && event.method === 'setStatus' && event.statusKey === 'harbor:usage') return;
     const key = event.sessionKey || activeKeyRef.current;
     const id = event.toolCallId || event.id || `${event.type}-${Date.now()}`;
@@ -567,42 +365,52 @@ function App() {
       else next.push(item);
       return { ...old, [key]: next.slice(-80) };
     });
-  }
+  }, []);
 
-  const cmd = (type, value = {}) => invoke('command', { type, sessionKey: activeKeyRef.current, ...value });
-  const applyCurrent = (s) => {
-    if (s?.sessionKey === activeKeyRef.current) apply(s);
-  };
-
-  function openSettings() {
+  const openSettings = useCallback(() => {
     setSettings(true);
     setSkills(false);
     setPluginsOpen(false);
     setTreeOpen(false);
-  }
-  function toggleSettings() {
-    if (settings) setSettings(false);
-    else openSettings();
-  }
-  function toggleSkills() {
-    const opening = !skills;
-    setSkills(opening);
-    if (opening) {
-      setSettings(false);
-      setPluginsOpen(false);
-      setTreeOpen(false);
-    }
-  }
-  function togglePlugins() {
-    const opening = !pluginsOpen;
-    setPluginsOpen(opening);
-    if (opening) {
-      setSettings(false);
-      setSkills(false);
-      setTreeOpen(false);
-    }
-  }
-  async function loadBranchTree(key = activeKeyRef.current) {
+  }, []);
+
+  const toggleSettings = useCallback(() => {
+    setSettings((prev) => {
+      const next = !prev;
+      if (next) {
+        setSkills(false);
+        setPluginsOpen(false);
+        setTreeOpen(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleSkills = useCallback(() => {
+    setSkills((prev) => {
+      const opening = !prev;
+      if (opening) {
+        setSettings(false);
+        setPluginsOpen(false);
+        setTreeOpen(false);
+      }
+      return opening;
+    });
+  }, []);
+
+  const togglePlugins = useCallback(() => {
+    setPluginsOpen((prev) => {
+      const opening = !prev;
+      if (opening) {
+        setSettings(false);
+        setSkills(false);
+        setTreeOpen(false);
+      }
+      return opening;
+    });
+  }, []);
+
+  const loadBranchTree = useCallback(async (key = activeKeyRef.current) => {
     if (!key) return;
     setTreeLoading(true);
     try {
@@ -613,41 +421,54 @@ function App() {
     } finally {
       if (key === activeKeyRef.current) setTreeLoading(false);
     }
-  }
-  function toggleTree() {
-    const opening = !treeOpen;
-    setTreeOpen(opening);
-    if (opening) {
-      setSettings(false);
-      setSkills(false);
-      setPluginsOpen(false);
-      void loadBranchTree();
-    }
-  }
-  async function navigateTreeNode(entryId, summarize = false) {
-    if (!entryId || busy || working || status !== 'connected') return;
+  }, [invoke]);
+
+  const toggleTree = useCallback(() => {
+    setTreeOpen((prev) => {
+      const opening = !prev;
+      if (opening) {
+        setSettings(false);
+        setSkills(false);
+        setPluginsOpen(false);
+        void loadBranchTree();
+      }
+      return opening;
+    });
+  }, [loadBranchTree]);
+
+  const navigateTreeNode = useCallback(async (entryId, summarize = false) => {
+    if (!entryId || busyRef.current || working || statusRef.current !== 'connected') return;
     await run(async () => {
       const next = await invoke('navigate_tree', { sessionKey: activeKeyRef.current, entryId, summarize });
       if (next) apply(next);
       await loadBranchTree();
-      pushToast(tr(summarize ? 'toast.branchSummarized' : 'toast.branchSwitched'), 'ok');
+      pushToast(trRef.current(summarize ? 'toast.branchSummarized' : 'toast.branchSwitched'), 'ok');
     });
-  }
-  function cycleTheme() {
-    const next = paletteTheme === 'dark' ? 'light' : paletteTheme === 'light' ? 'system' : 'dark';
-    setPaletteTheme(next);
-  }
-  function changeLang(next) {
+  }, [apply, invoke, loadBranchTree, pushToast, run, working]);
+
+  const cycleTheme = useCallback(() => {
+    setPaletteTheme((prev) => (prev === 'dark' ? 'light' : prev === 'light' ? 'system' : 'dark'));
+  }, []);
+
+  const changeLang = useCallback((next) => {
     const normalized = normalizeLang(next);
     setLang(normalized);
     try {
       localStorage.setItem('pi-lang', normalized);
     } catch {}
-  }
-  function toggleLang() {
-    changeLang(lang === 'en' ? 'zh' : 'en');
-  }
-  function toggleSidebar() {
+  }, []);
+
+  const toggleLang = useCallback(() => {
+    setLang((prev) => {
+      const next = prev === 'en' ? 'zh' : 'en';
+      try {
+        localStorage.setItem('pi-lang', next);
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((value) => {
       const next = !value;
       try {
@@ -655,29 +476,32 @@ function App() {
       } catch {}
       return next;
     });
-  }
+  }, []);
 
-  async function loadSessions(key = activeKeyRef.current, { force = false, silent = false, scope = sessionScopeRef.current } = {}) {
-    const request = ++sessionListEpoch.current;
-    if (!silent && key === activeKeyRef.current) {
-      setSessionsState('loading');
-      setSessionsError('');
-    }
-    try {
-      const result = await invoke('sessions', { scope, ...(force ? { force: true } : {}) });
-      if (key === activeKeyRef.current && request === sessionListEpoch.current) {
-        setSessions(result);
-        setSessionsState('loaded');
+  const loadSessions = useCallback(
+    async (key = activeKeyRef.current, { force = false, silent = false, scope = sessionScopeRef.current } = {}) => {
+      const request = ++sessionListEpoch.current;
+      if (!silent && key === activeKeyRef.current) {
+        setSessionsState('loading');
+        setSessionsError('');
       }
-    } catch (err) {
-      if (!silent && key === activeKeyRef.current && request === sessionListEpoch.current) {
-        setSessionsState('error');
-        setSessionsError(err.message || '会话列表加载失败');
+      try {
+        const result = await invoke('sessions', { scope, ...(force ? { force: true } : {}) });
+        if (key === activeKeyRef.current && request === sessionListEpoch.current) {
+          setSessions(result);
+          setSessionsState('loaded');
+        }
+      } catch (err) {
+        if (!silent && key === activeKeyRef.current && request === sessionListEpoch.current) {
+          setSessionsState('error');
+          setSessionsError(err.message || '会话列表加载失败');
+        }
       }
-    }
-  }
+    },
+    [invoke],
+  );
 
-  function changeSessionScope(nextScope) {
+  const changeSessionScope = useCallback((nextScope) => {
     const normalized = nextScope === 'workspace' ? 'workspace' : 'all';
     if (normalized === sessionScopeRef.current) return;
     sessionScopeRef.current = normalized;
@@ -686,9 +510,9 @@ function App() {
       localStorage.setItem('pi-session-scope', normalized);
     } catch {}
     void loadSessions(activeKeyRef.current, { force: true, scope: normalized });
-  }
+  }, [loadSessions]);
 
-  async function loadLists({ forceSessions = false } = {}) {
+  const loadLists = useCallback(async ({ forceSessions = false } = {}) => {
     const key = activeKeyRef.current;
     void loadSessions(key, { force: forceSessions });
     const result = await Promise.allSettled([
@@ -702,812 +526,9 @@ function App() {
     }
     if (result[1].status === 'fulfilled') setModels(result[1].value.models);
     if (result[2].status === 'fulfilled') setLevels(result[2].value.levels);
-  }
+  }, [cmd, loadSessions]);
 
-  const isFirstThemeRender = useRef(true);
-  useEffect(() => {
-    const root = document.documentElement;
-    if (isFirstThemeRender.current) {
-      isFirstThemeRender.current = false;
-    } else {
-      root.classList.add('theme-switching');
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          root.classList.remove('theme-switching');
-        });
-      });
-    }
-    root.dataset.theme = paletteTheme;
-    try {
-      localStorage.setItem('pi-theme', paletteTheme);
-    } catch {}
-    void api.invoke('set_theme', { theme: paletteTheme }).catch(() => {});
-  }, [paletteTheme]);
-
-  useEffect(() => {
-    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
-  }, [lang]);
-
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
-        e.preventDefault();
-        toggleSidebar();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setPaletteOpen((value) => {
-          if (value) focusComposer();
-          return !value;
-        });
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
-        e.preventDefault();
-        void newThread();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
-        e.preventDefault();
-        setProcessOpen((v) => !v);
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
-        e.preventDefault();
-        toggleSettings();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        setThreadSearchOpen(true);
-        requestAnimationFrame(() => {
-          threadSearchRef.current?.focus();
-          threadSearchRef.current?.select?.();
-        });
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key === '.') {
-        if (busy || retryAt > 0) {
-          e.preventDefault();
-          void abortRun();
-        }
-        return;
-      }
-      if (e.key === 'End' && !paletteOpen && !renaming && !requests.length) {
-        const target = e.target;
-        const tag = target?.tagName?.toLowerCase?.() || '';
-        const isEditable = target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
-        if (!isEditable) {
-          e.preventDefault();
-          scrollToBottom();
-          return;
-        }
-      }
-      if (e.key === 'Escape') {
-        if (paletteOpen) {
-          e.preventDefault();
-          setPaletteOpen(false);
-          focusComposer();
-          return;
-        }
-        if (threadSearchOpen) {
-          e.preventDefault();
-          setThreadSearchOpen(false);
-          setThreadSearch('');
-          focusComposer();
-          return;
-        }
-        if ((busy || retryAt > 0) && !requests.length && !renaming && !document.querySelector('.slash-menu')) {
-          e.preventDefault();
-          void abortRun();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, paletteOpen, renaming, requests.length, retryAt, settings, threadSearchOpen]);
-
-  useEffect(() => {
-    const unsubscribe = api.onEvent((e) => {
-      const eventKey = e.sessionKey || '';
-      if (e.revision !== undefined) {
-        const previous = latest.current.get(eventKey) || { revision: -1, sequence: -1 };
-        if (e.revision < previous.revision) return;
-        latest.current.set(eventKey, { ...previous, revision: e.revision });
-      }
-      if (e.type === 'harbor_threads') {
-        setWorkerThreads(e.threads || []);
-        return;
-      }
-      if (e.type === 'harbor_sessions_changed') {
-        void loadSessions(activeKeyRef.current, { force: true, silent: true });
-        return;
-      }
-      if (e.type === 'harbor_setup_progress') {
-        if (e.line) setSetupLogs((old) => [...old.slice(-119), e.line]);
-        return;
-      }
-      if (e.type === 'harbor_state') {
-        if (eventKey === activeKeyRef.current) {
-          setSnapshot((previous) => (previous?.sessionKey === eventKey ? { ...previous, state: e.state, revision: e.revision } : previous));
-        }
-        return;
-      }
-      if (e.type === 'harbor_active') {
-        void switchSession(e.sessionFile || e.sessionKey);
-        return;
-      }
-      if (e.type === 'harbor_snapshot') {
-        setWorkerThreads((old) => {
-          const item = {
-            sessionKey: e.sessionKey,
-            sessionFile: e.state?.sessionFile,
-            cwd: e.cwd,
-            busy: Boolean(e.state?.isStreaming),
-            connection: e.connection,
-            hasPendingInput: (e.requests || []).length > 0,
-          };
-          return [...old.filter((t) => t.sessionKey !== e.sessionKey), item];
-        });
-        if (!activeKeyRef.current || e.sessionKey === activeKeyRef.current) {
-          apply(e);
-          clearStream();
-        }
-        return;
-      }
-      if (e.type === 'message_start' && e.message?.role === 'user') {
-        const userKey = eventKey || activeKeyRef.current;
-        const incoming = textOf(e.message);
-        updateSessionQueue(userKey, (list) => removeDeliveredSteer(list, incoming));
-        if (!eventKey || eventKey === activeKeyRef.current) {
-          setPendingUserMsg((old) => {
-            if (old?.sessionKey === userKey && textOf(old.message).trim() === incoming.trim()) {
-              return { ...old, message: e.message };
-            }
-            const baselineUserCount = messagesRef.current.filter((m) => m?.role === 'user').length;
-            return { sessionKey: userKey, message: e.message, baselineUserCount };
-          });
-        }
-      }
-      if (eventKey && activeKeyRef.current && eventKey !== activeKeyRef.current) {
-        if (e.type === 'extension_ui_request' && e.method === 'set_editor_text') updateDraft(eventKey, e.text || '');
-        if (
-          e.type === 'tool_execution_start' ||
-          e.type === 'tool_execution_update' ||
-          e.type === 'tool_execution_end' ||
-          e.type === 'extension_ui_request' ||
-          e.type === 'extension_error'
-        ) {
-          recordPlugin(e);
-        }
-        if (e.type === 'message_end' && e.message?.role === 'custom') {
-          recordPlugin({ type: 'extension_message', method: e.message.customType, message: textOf(e.message), sessionKey: eventKey });
-        }
-        if (e.type === 'agent_start' || e.type === 'agent_settled' || e.type === 'harbor_connection' || e.type === 'harbor_retry') {
-          setWorkerThreads((old) =>
-            old.map((t) =>
-              t.sessionKey === eventKey
-                ? {
-                    ...t,
-                    busy: e.type === 'agent_start' ? true : e.type === 'agent_settled' ? false : t.busy,
-                    connection: e.state || t.connection,
-                    retryAt: e.retryAt || 0,
-                  }
-                : t,
-            ),
-          );
-          if (e.type === 'agent_settled') {
-            void (async () => {
-              await applyPendingSwitches(eventKey);
-              await flushNextQueued(eventKey);
-            })();
-          }
-        }
-        return;
-      }
-
-      if (e.type === 'harbor_connection') {
-        setStatus(e.state);
-        setRetryAt(e.retryAt || 0);
-        if (e.error) setError(e.error);
-      }
-      if (e.type === 'harbor_file_sync') {
-        if (Array.isArray(e.messages)) {
-          messagesVersionRef.current.delete(activeKeyRef.current);
-          messagesRef.current = e.messages;
-          setMessages(e.messages);
-        }
-        if (e.sessionName) {
-          setSnapshot((old) => (old ? { ...old, state: { ...old.state, sessionName: e.sessionName } } : old));
-        }
-        setCliSyncAt(e.updatedAt || Date.now());
-        return;
-      }
-      if (e.type === 'harbor_retry') setRetryAt(e.retryAt || 0);
-      if (e.type === 'harbor_pending_resume') {
-        setPendingResume(Boolean(e.pendingResume));
-        setRetryAt(0);
-      }
-      if (e.type === 'agent_start') {
-        setBusy(true);
-        busyRef.current = true;
-        setTurnStartedAt((old) => old || Date.now());
-        setRetryAt(0);
-        setPendingResume(false);
-      }
-      if (e.type === 'agent_settled') {
-        setBusy(false);
-        busyRef.current = false;
-        setTurnStartedAt(0);
-        setPendingResume(false);
-        setTools({});
-        const settledKey = activeKeyRef.current;
-        void (async () => {
-          await applyPendingSwitches(settledKey);
-          await flushNextQueued(settledKey);
-        })();
-        void api
-          .invoke('snapshot', {
-            sessionKey: settledKey,
-            ...(settledKey === activeKeyRef.current && messagesVersionRef.current.has(settledKey)
-              ? { knownMessagesVersion: messagesVersionRef.current.get(settledKey) }
-              : {}),
-          })
-          .then((next) => {
-            applyCurrent(next);
-            const userCount = (next?.messages || []).filter((item) => item?.role === 'user').length;
-            if (
-              next &&
-              settledKey === activeKeyRef.current &&
-              userCount === 1 &&
-              !aiTitledSessions.current.has(settledKey) &&
-              !manuallyRenamedSessions.current.has(settledKey)
-            ) {
-              aiTitledSessions.current.add(settledKey);
-              void api
-                .invoke('generate_title', { sessionKey: settledKey })
-                .then(() => loadSessions(settledKey, { force: true }))
-                .catch(() => {
-                  aiTitledSessions.current.delete(settledKey);
-                });
-            }
-          })
-          .catch(() => {});
-      }
-      if (e.type === 'compaction_start') setCompacting({ active: true, startedAt: Date.now() });
-      if (e.type === 'compaction_end') setCompacting({ active: false, startedAt: 0 });
-      if (e.type === 'auto_retry_start') setRetryAt(Date.now() + e.delayMs);
-      if (e.type === 'auto_retry_end' && e.success) setRetryAt(0);
-      if (e.type === 'message_start' && e.message.role === 'assistant') {
-        stream.current = { ...e.message, content: [] };
-        setPartial(stream.current);
-      }
-      if (e.type === 'message_end') {
-        if (e.message?.role === 'custom') {
-          recordPlugin({ type: 'extension_message', method: e.message.customType, message: textOf(e.message), sessionKey: eventKey });
-        }
-        clearStream();
-        const activeNow = activeKeyRef.current;
-        void api
-          .invoke('snapshot', {
-            sessionKey: activeNow,
-            ...(messagesVersionRef.current.has(activeNow)
-              ? { knownMessagesVersion: messagesVersionRef.current.get(activeNow) }
-              : {}),
-          })
-          .then(applyCurrent)
-          .catch(() => {});
-      }
-      if (e.type === 'message_update') {
-        const u = e.assistantMessageEvent;
-        if (!stream.current) stream.current = { role: 'assistant', content: [] };
-        const next = { ...stream.current, content: [...stream.current.content] };
-        const index = u.contentIndex;
-        if (u.type === 'text_delta' || u.type === 'thinking_delta') {
-          const kind = u.type === 'text_delta' ? 'text' : 'thinking';
-          const before = next.content[index] || { type: kind, [kind]: '' };
-          next.content[index] = { ...before, [kind]: (before[kind] || '') + u.delta };
-        }
-        if (u.type === 'text_end' || u.type === 'thinking_end') {
-          const kind = u.type === 'text_end' ? 'text' : 'thinking';
-          next.content[index] = { type: kind, [kind]: u.content };
-          stream.current = next;
-          flushStreamRender();
-        } else {
-          stream.current = next;
-          queueStreamRender();
-        }
-      }
-      if (e.type === 'tool_execution_start' || e.type === 'tool_execution_update' || e.type === 'tool_execution_end') {
-        setTools((old) => ({ ...old, [e.toolCallId]: { ...old[e.toolCallId], ...e } }));
-        recordPlugin(e);
-      }
-      if (e.type === 'extension_ui_request') {
-        recordPlugin(e);
-        if (['confirm', 'select', 'input', 'editor'].includes(e.method)) {
-          setRequests((old) => (old.some((r) => r.id === e.id) ? old : [...old, e]));
-        }
-        if (e.method === 'set_editor_text') {
-          updateDraft(eventKey, e.text || '');
-          if (eventKey === activeKeyRef.current) setDraft(e.text || '');
-        }
-        if (e.method === 'notify') setNotices((old) => ({ ...old, [e.id]: e.message }));
-        if (e.method === 'setStatus') {
-          setNotices((old) => ({ ...old, [e.statusKey]: e.statusText }));
-          if (e.statusKey === 'harbor:usage' && eventKey === activeKeyRef.current) setUsage(parseUsage(e.statusText));
-        }
-        if (e.method === 'setWidget') setWidgets((old) => ({ ...old, [e.widgetKey]: e.widgetLines }));
-      }
-      if (e.type === 'extension_error') {
-        setError('扩展执行失败：' + e.error);
-        recordPlugin(e);
-      }
-    });
-
-    void (async () => {
-      try {
-        apply(await invoke('boot'));
-        setWorkerThreads(await invoke('threads'));
-        await loadLists();
-      } catch {
-        void checkEnvironment({ openIfIssue: true });
-      }
-    })();
-
-    return () => {
-      unsubscribe();
-      if (streamTimer.current) clearTimeout(streamTimer.current);
-      if (streamFrame.current) cancelAnimationFrame(streamFrame.current);
-    };
-  }, []);
-
-  function cancelBottomPin() {
-    if (bottomPinRafRef.current) {
-      cancelAnimationFrame(bottomPinRafRef.current);
-      bottomPinRafRef.current = 0;
-    }
-  }
-
-  function pinToBottom({ frames = 2 } = {}) {
-    cancelBottomPin();
-    autoFollowRef.current = true;
-    wasAtBottom.current = true;
-    setAtBottom(true);
-    const el = threadRef.current;
-    if (!el) return;
-    programmaticScrollRef.current = true;
-    el.scrollTop = el.scrollHeight;
-    let remaining = frames;
-    const tick = () => {
-      bottomPinRafRef.current = 0;
-      const node = threadRef.current;
-      if (!node || !autoFollowRef.current) {
-        programmaticScrollRef.current = false;
-        return;
-      }
-      programmaticScrollRef.current = true;
-      node.scrollTop = node.scrollHeight;
-      if (remaining > 1) {
-        remaining -= 1;
-        bottomPinRafRef.current = requestAnimationFrame(tick);
-      } else {
-        programmaticScrollRef.current = false;
-      }
-    };
-    if (frames > 0) bottomPinRafRef.current = requestAnimationFrame(tick);
-    else programmaticScrollRef.current = false;
-  }
-
-  useEffect(() => {
-    switchingRef.current = switching;
-  }, [switching]);
-
-  useEffect(() => {
-    const threadEl = threadRef.current;
-    const messagesEl = messagesContainerRef.current;
-    if (!threadEl || !messagesEl || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (switchingRef.current || !autoFollowRef.current) return;
-      programmaticScrollRef.current = true;
-      threadEl.scrollTop = threadEl.scrollHeight;
-      requestAnimationFrame(() => {
-        if (!bottomPinRafRef.current) programmaticScrollRef.current = false;
-      });
-    });
-    observer.observe(messagesEl);
-    observer.observe(threadEl);
-    return () => {
-      observer.disconnect();
-      cancelBottomPin();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!autoFollowRef.current || switching) return;
-    pinToBottom({ frames: 1 });
-  }, [messages, partial, tools, switching]);
-
-  useLayoutEffect(() => {
-    const targetKey = pendingBottomPinKey.current;
-    if (!targetKey || switching || targetKey !== activeKey || !threadRef.current) return;
-    pendingBottomPinKey.current = '';
-    pinToBottom({ frames: 3 });
-  }, [activeKey, messages, switching]);
-
-  useLayoutEffect(() => {
-    const el = composerRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    const height = Math.min(el.scrollHeight, 180);
-    el.style.height = `${height}px`;
-    el.style.overflowY = el.scrollHeight > 180 ? 'auto' : 'hidden';
-  }, [draft]);
-
-  function handleThreadWheel(e) {
-    if (isUserScrollUpWheel(e.deltaY)) {
-      cancelBottomPin();
-      programmaticScrollRef.current = false;
-      autoFollowRef.current = false;
-      wasAtBottom.current = false;
-    }
-  }
-
-  function handleThreadPointerDown(e) {
-    const el = threadRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    // Clicking or dragging the vertical scrollbar cancels any pending bottom pin.
-    if (e.clientX >= rect.left + el.clientWidth - 2) {
-      cancelBottomPin();
-      programmaticScrollRef.current = false;
-    }
-  }
-
-  function updateScrollPosition() {
-    const el = threadRef.current;
-    if (!el) return;
-    const next = resolveScrollFollowState(
-      { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop, clientHeight: el.clientHeight },
-      { programmatic: programmaticScrollRef.current },
-    );
-    autoFollowRef.current = next.autoFollow;
-    wasAtBottom.current = next.atBottom;
-    setAtBottom((old) => (old === next.atBottom ? old : next.atBottom));
-  }
-
-  function scrollToBottom() {
-    pinToBottom({ frames: 2 });
-  }
-
-  async function switchSession(session) {
-    const path = typeof session === 'string' ? session : session.path;
-    const epoch = ++selectionEpoch.current;
-    switchingRef.current = true;
-    setSwitching(true);
-    setRetrySession('');
-    try {
-      const next = await invoke('open_session', { sessionFile: path });
-      if (epoch !== selectionEpoch.current) return;
-      if (!next) {
-        setRetrySession(path);
-        setError('会话仍在更新，请稍后重试。');
-        return;
-      }
-      const key = next.sessionKey || '';
-      pendingBottomPinKey.current = key;
-      autoFollowRef.current = true;
-      wasAtBottom.current = true;
-      setAtBottom(true);
-      apply(next);
-      setTools({});
-      setAttachments([]);
-      clearStream();
-      await loadLists();
-    } catch {
-      if (epoch === selectionEpoch.current) setRetrySession(path);
-    } finally {
-      if (epoch === selectionEpoch.current) {
-        switchingRef.current = false;
-        setSwitching(false);
-      }
-    }
-  }
-
-  async function newThread() {
-    if (pending.current) return;
-    const epoch = ++selectionEpoch.current;
-    pending.current = true;
-    switchingRef.current = true;
-    setSwitching(true);
-    try {
-      const next = await invoke('new_thread', { cwd: snapshot?.cwd });
-      if (epoch !== selectionEpoch.current) return;
-      const key = next?.sessionKey || '';
-      pendingBottomPinKey.current = key;
-      autoFollowRef.current = true;
-      wasAtBottom.current = true;
-      setAtBottom(true);
-      apply(next);
-      setTools({});
-      setAttachments([]);
-      clearStream();
-      await loadLists({ forceSessions: true });
-    } catch {
-    } finally {
-      if (epoch === selectionEpoch.current) {
-        switchingRef.current = false;
-        setSwitching(false);
-      }
-      pending.current = false;
-    }
-  }
-
-  async function reconnect() {
-    if (
-      error.startsWith('会话已交接到 PI CLI。') &&
-      !window.confirm('桌面端将重新打开这个 Pi 会话。请先关闭 CLI 中的该会话，避免两个进程同时写入。确定 CLI 已关闭后再继续。')
-    ) {
-      return;
-    }
-    const epoch = selectionEpoch.current;
-    const retryInvoke = async (method, value) => {
-      try {
-        return await api.invoke(method, value);
-      } catch (e) {
-        if (selectionEpoch.current === epoch) setError(e.message.replace(/^Error invoking remote method '[^']+': Error: /, ''));
-        throw e;
-      }
-    };
-    await run(() =>
-      retryDesktopConnection({
-        snapshot,
-        sessionKey: activeKeyRef.current,
-        invoke: retryInvoke,
-        apply,
-        loadLists,
-        isCurrent: () => selectionEpoch.current === epoch,
-      }),
-    );
-  }
-
-  async function selectModel(provider, modelId, label = '') {
-    const key = activeKeyRef.current;
-    if (busyRef.current) {
-      const displayName = label || models.find((m) => m.provider === provider && m.id === modelId)?.name || modelId;
-      pendingModelRef.current[key] = { provider, modelId, label: displayName };
-      setPendingModelBySession((old) => ({ ...old, [key]: { provider, modelId, label: displayName } }));
-      pushToast(tr('toast.modelQueued', { name: displayName }), 'ok');
-      return;
-    }
-    await run(async () => {
-      await cmd('set_model', { provider, modelId });
-      const result = await cmd('get_available_thinking_levels');
-      setLevels(result.levels);
-    });
-  }
-
-  async function selectThinkingLevel(level) {
-    const key = activeKeyRef.current;
-    if (busyRef.current) {
-      pendingThinkingRef.current[key] = level;
-      setPendingThinkingBySession((old) => ({ ...old, [key]: level }));
-      pushToast(tr('toast.thinkingQueued', { label: level }), 'ok');
-      return;
-    }
-    await run(() => cmd('set_thinking_level', { level }));
-  }
-
-  async function compactContext() {
-    if (busy || working || compacting.active || status !== 'connected') return;
-    setCompacting({ active: true, startedAt: Date.now() });
-    try {
-      await run(async () => {
-        const res = await cmd('compact');
-        if (res?.cancelled || res?.skipped) pushToast(tr('toast.compactSkipped'));
-        else pushToast(tr('toast.compacted'), 'ok');
-      });
-    } finally {
-      setCompacting({ active: false, startedAt: 0 });
-    }
-  }
-
-  async function cloneSession() {
-    if (busy || working || status !== 'connected') return;
-    await run(async () => {
-      await cmd('clone');
-      const next = await invoke('snapshot', { sessionKey: activeKeyRef.current, refreshMessages: true });
-      if (next) apply(next);
-      await loadLists({ forceSessions: true });
-      pushToast(tr('toast.cloned'), 'ok');
-    });
-  }
-
-  async function forkMessage(entryId) {
-    if (!entryId || busy || working || status !== 'connected') return;
-    await run(async () => {
-      const res = await cmd('fork', { entryId });
-      if (res?.cancelled) return;
-      const next = await invoke('snapshot', { sessionKey: activeKeyRef.current, refreshMessages: true });
-      if (next) apply(next);
-      await loadLists({ forceSessions: true });
-      pushToast(tr('toast.forked'), 'ok');
-    });
-  }
-
-  async function switchWorkspace(nextCwd) {
-    if (busy || working || !nextCwd) return;
-    await run(async () => {
-      const s = await invoke('switch_workspace', { cwd: nextCwd });
-      if (s) {
-        apply(s);
-        await loadLists({ forceSessions: true });
-      }
-    });
-  }
-
-  function quoteText(source) {
-    const cleaned = String(source || '').trim();
-    if (!cleaned) return;
-    const excerpt = cleaned.length > 600 ? `${cleaned.slice(0, 600)}…` : cleaned;
-    const quoted = excerpt
-      .split(/\r?\n/)
-      .map((line) => `> ${line}`)
-      .join('\n');
-    const currentDraft = drafts.current.get(activeKeyRef.current) || '';
-    const next = currentDraft.trim() ? `${currentDraft.replace(/\s+$/, '')}\n\n${quoted}\n\n` : `${quoted}\n\n`;
-    updateDraft(activeKeyRef.current, next);
-    setDraft(next);
-    requestAnimationFrame(() => composerRef.current?.focus());
-  }
-
-  async function send(steer = false) {
-    if ((!draft.trim() && !attachments.length) || status !== 'connected') return;
-    const key = activeKeyRef.current;
-    const message = draft.trim() ? draft : '请查看图片';
-    const currentAttachments = attachments;
-    const images = currentAttachments.length
-      ? currentAttachments.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))
-      : undefined;
-    const isBusy = busyRef.current;
-    abortedSessionsRef.current.delete(key);
-    // Queue follow-ups client-side so users can inspect, promote to immediate steer, or withdraw them cleanly.
-    if (isBusy && !steer) {
-      const queueEntryId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      updateDraft(key, '');
-      setDraft('');
-      setAttachments([]);
-      updateSessionQueue(key, (list) => [
-        ...list,
-        { id: queueEntryId, mode: 'followUp', text: message, images },
-      ]);
-      requestAnimationFrame(() => composerRef.current?.focus());
-      return;
-    }
-    const shouldAutoTitle =
-      !isBusy &&
-      !snapshotRef.current?.state?.sessionName &&
-      !messages.some((item) => item?.role === 'user') &&
-      !autoTitledSessions.current.has(key) &&
-      !manuallyRenamedSessions.current.has(key) &&
-      Boolean(draft.trim());
-    const clearedRevision = updateDraft(key, '');
-    setDraft('');
-    setAttachments([]);
-    setPendingResume(false);
-    pinToBottom({ frames: 2 });
-    if (!isBusy) {
-      setBusy(true);
-      busyRef.current = true;
-      setTurnStartedAt(Date.now());
-      const optimisticContent = images?.length
-        ? [{ type: 'text', text: message }, ...images]
-        : message;
-      const baselineUserCount = messages.filter((m) => m?.role === 'user').length;
-      setPendingUserMsg({
-        sessionKey: key,
-        baselineUserCount,
-        message: { role: 'user', content: optimisticContent, timestamp: Date.now() },
-      });
-    }
-    const queueEntryId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const queueItem = { id: queueEntryId, mode: 'steer', text: message, images };
-    if (isBusy) {
-      updateSessionQueue(key, (list) => [...list, queueItem]);
-    }
-    await run(async () => {
-      let result;
-      try {
-        result = await cmd('prompt', {
-          sessionKey: key,
-          message,
-          ...(images ? { images } : {}),
-          ...(isBusy ? { streamingBehavior: 'steer' } : {}),
-        });
-      } catch (err) {
-        if (isBusy && queueEntryId) {
-          updateSessionQueue(key, (list) => list.filter((item) => item.id !== queueEntryId));
-        }
-        if (!isBusy && activeKeyRef.current === key) {
-          setBusy(false);
-          busyRef.current = false;
-          setTurnStartedAt(0);
-          setPendingUserMsg((old) => (old?.sessionKey === key ? null : old));
-        }
-        if (draftRevisions.current.get(key) === clearedRevision) {
-          updateDraft(key, draft);
-          if (activeKeyRef.current === key) {
-            setDraft(draft);
-            setAttachments(currentAttachments);
-          }
-        }
-        throw err;
-      }
-
-      const outcome = resolvePromptDisposition(result?.disposition, { wasBusy: isBusy });
-      updateSessionQueue(key, (list) =>
-        applyPromptOutcomeToQueue(list, {
-          id: queueEntryId,
-          item: queueItem,
-          disposition: result?.disposition,
-          wasBusy: isBusy,
-        }),
-      );
-      if (activeKeyRef.current === key) {
-        if (outcome.busy === false) {
-          setBusy(false);
-          busyRef.current = false;
-          setTurnStartedAt(0);
-          setPendingUserMsg((old) => (old?.sessionKey === key ? null : old));
-        } else if (outcome.busy === true) {
-          setBusy(true);
-          busyRef.current = true;
-          setTurnStartedAt((old) => old || Date.now());
-        }
-      }
-      if (shouldAutoTitle && !outcome.handledImmediately) {
-        const suggested = suggestSessionTitle([{ role: 'user', content: message }]);
-        if (suggested && suggested !== '新对话') {
-          autoTitledSessions.current.add(key);
-          void cmd('set_session_name', { sessionKey: key, name: suggested })
-            .then(() => loadSessions(key, { force: true }))
-            .catch(() => {});
-        }
-      }
-      // Snapshot refresh is decoupled from prompt acceptance so a transient refresh failure
-      // never rolls back the queue preview or restores the draft (avoiding duplicate resend).
-      try {
-        const next = await api.invoke('snapshot', {
-          sessionKey: key,
-          ...(activeKeyRef.current === key && messagesVersionRef.current.has(key)
-            ? { knownMessagesVersion: messagesVersionRef.current.get(key) }
-            : {}),
-        });
-        if (activeKeyRef.current === key && next) apply(next);
-      } catch (snapErr) {
-        pushToast(trRef.current('toast.snapshotRefreshFailed', { error: snapErr?.message || String(snapErr) }), 'error');
-      }
-    });
-  }
-
-  async function resumeInterruptedTask() {
-    const key = activeKeyRef.current;
-    setPendingResume(false);
-    await run(async () => {
-      const next = await invoke('resume_task', { sessionKey: key });
-      if (activeKeyRef.current === key && next) apply(next);
-    });
-  }
-
-  async function dismissPendingResume() {
-    const key = activeKeyRef.current;
-    setPendingResume(false);
-    try {
-      await invoke('dismiss_resume', { sessionKey: key });
-    } catch {}
-  }
-
-  async function checkEnvironment({ openIfIssue = false, alwaysOpen = false } = {}) {
+  const checkEnvironment = useCallback(async ({ openIfIssue = false, alwaysOpen = false } = {}) => {
     setSetupChecking(true);
     setSetupResultMessage('');
     setSetupResultTone('');
@@ -1522,107 +543,68 @@ function App() {
     } finally {
       setSetupChecking(false);
     }
-  }
+  }, []);
 
-  async function runSetupInstall(action) {
-    if (setupInstalling) return;
-    setSetupInstalling(true);
-    setSetupLogs([]);
-    setSetupResultMessage('');
-    setSetupResultTone('');
-    try {
-      const res = await api.invoke('run_setup_install', { action });
-      if (res?.ok) {
-        if (res.needsRestart) {
-          setSetupResultTone('ok');
-          setSetupResultMessage(tr('setup.doneRestart'));
-        } else {
-          setSetupResultTone('ok');
-          setSetupResultMessage(tr('setup.doneOk'));
-          const refreshed = await checkEnvironment();
-          if (refreshed?.ok) {
-            try {
-              apply(await invoke('boot'));
-              setWorkerThreads(await invoke('threads'));
-              await loadLists();
-              setSetupOpen(false);
-            } catch {}
-          }
-        }
-      } else {
-        setSetupResultTone('danger');
-        setSetupResultMessage(tr('setup.failed', { error: res?.error || `exit ${res?.code ?? '?'}` }));
-      }
-    } catch (err) {
-      setSetupResultTone('danger');
-      setSetupResultMessage(tr('setup.failed', { error: err?.message || String(err) }));
-    } finally {
-      setSetupInstalling(false);
-    }
-  }
-
-  function dismissUntestedNotice() {
-    if (untestedNotice?.version) {
-      try {
-        localStorage.setItem(`pi-seen-untested-${untestedNotice.version}`, '1');
-      } catch {}
-    }
-    setUntestedNotice(null);
-  }
-
-  async function abortRun() {
-    const key = activeKeyRef.current;
-    abortedSessionsRef.current.add(key);
-    updateSessionQueue(key, clearSteerItems);
-    await run(async () => {
-      await cmd('abort');
-      setBusy(false);
-      busyRef.current = false;
-      setRetryAt(0);
-      apply(
-        await invoke('snapshot', {
-          sessionKey: key,
-          ...(activeKeyRef.current === key && messagesVersionRef.current.has(key)
-            ? { knownMessagesVersion: messagesVersionRef.current.get(key) }
-            : {}),
-        }),
-      );
-    });
-  }
-
-  async function setSessionFlag(session, flag, enabled) {
-    const targetPath = session.path;
-    const prevValue = session[flag];
-    setSessions((old) =>
-      old.map((item) => (item.path === targetPath ? { ...item, [flag]: enabled } : item)),
-    );
-    try {
-      await invoke('set_session_flag', { sessionFile: targetPath, flag, enabled });
-    } catch (e) {
-      setSessions((old) =>
-        old.map((item) => (item.path === targetPath ? { ...item, [flag]: prevValue } : item)),
-      );
-      setError(e.message || '无法更新会话状态');
-    }
-  }
-
-  async function closeBackgroundWorker(sessionKey) {
-    await run(async () => {
-      await invoke('close_worker', { sessionKey });
-      setWorkerThreads(await invoke('threads'));
-    });
-  }
+  const { clearStream } = useRpcEvents({
+    api,
+    invoke,
+    apply,
+    applyCurrent,
+    loadLists,
+    loadSessions,
+    checkEnvironment,
+    switchSession: (s) => switchSessionRef.current(s),
+    recordPlugin,
+    updateDraft,
+    setDraft,
+    updateSessionQueue,
+    applyPendingSwitches,
+    flushNextQueued,
+    activeKeyRef,
+    busyRef,
+    messagesRef,
+    messagesVersionRef,
+    latest,
+    toastTimers,
+    aiTitledSessions,
+    manuallyRenamedSessions,
+    setWorkerThreads,
+    setSetupLogs,
+    setSnapshot,
+    setPendingUserMsg,
+    setStatus,
+    setRetryAt,
+    setError,
+    setMessages,
+    setCliSyncAt,
+    setPendingResume,
+    setBusy,
+    setTurnStartedAt,
+    setTools,
+    setCompacting,
+    setPartial,
+    setRequests,
+    setNotices,
+    setWidgets,
+    setUsage,
+    parseUsage,
+  });
+  clearStreamRef.current = clearStream;
 
   const current = snapshot?.state;
   const chosen = requests[0];
 
   const sessionItems = useMemo(() => {
     const now = Date.now();
-    const workerByPath = new Map(workerThreads.filter((w) => w.sessionFile).map((w) => [w.sessionFile, w]));
+    const workerByPath = new Map(workerThreads.filter((w) => w.sessionFile).map((w) => [normPath(w.sessionFile), w]));
+    const sessionPathSet = new Set(sessions.map((s) => normPath(s.path)));
     const combined = [
-      ...sessions.map((s) => ({ ...s, ...workerByPath.get(s.path), sessionKey: workerByPath.get(s.path)?.sessionKey || s.path })),
+      ...sessions.map((s) => {
+        const matched = workerByPath.get(normPath(s.path));
+        return { ...s, ...matched, sessionKey: matched?.sessionKey || s.path };
+      }),
       ...workerThreads
-        .filter((w) => w.sessionFile && !sessions.some((s) => s.path === w.sessionFile))
+        .filter((w) => w.sessionFile && !sessionPathSet.has(normPath(w.sessionFile)))
         .map((w) => ({
           ...w,
           path: w.sessionFile,
@@ -1658,63 +640,255 @@ function App() {
       });
   }, [filter, sessionItems, sessionView]);
 
-  const currentSession = sessionItems.find((s) => s.path === current?.sessionFile || s.sessionKey === activeKey);
+  const currentSession = sessionItems.find((s) => normPath(s.path) === normPath(current?.sessionFile) || s.sessionKey === activeKey);
   const conversationTitle = current?.sessionName || currentSession?.name || currentSession?.firstMessage || tr('sidebar.newTitle');
 
-  function beginRename(initialTitle = conversationTitle) {
-    if (working || busy || !snapshot?.state?.sessionFile) return;
-    setRenameDraft(initialTitle);
-    setRenaming(true);
-  }
-  function cancelRename() {
-    setRenaming(false);
-    setRenameDraft('');
-    focusComposer();
-  }
-  async function saveRename(event) {
-    event.preventDefault();
-    const name = renameDraft.trim();
-    if (!name || !snapshot?.state?.sessionFile) return;
-    await run(async () => {
-      await cmd('set_session_name', { name });
-      manuallyRenamedSessions.current.add(activeKeyRef.current);
-      await loadSessions(activeKeyRef.current, { force: true });
-      setRenaming(false);
-      setRenameDraft('');
-      pushToast(tr('toast.renamed'), 'ok');
-      focusComposer();
-    });
-  }
-  async function autoRenameSession() {
-    if (working || autoRenaming || !snapshot?.state?.sessionFile || !messages.length) return;
-    const key = activeKeyRef.current;
-    setAutoRenaming(true);
-    try {
-      const res = await invoke('generate_title', { sessionKey: key });
-      if (res?.name) {
-        aiTitledSessions.current.add(key);
-        manuallyRenamedSessions.current.delete(key);
-        await loadSessions(key, { force: true });
-        setRenaming(false);
-        setRenameDraft('');
-        pushToast(tr('toast.aiRenamed', { name: res.name }), 'ok');
-      }
-    } catch {
-      // Fallback error banner already shown by invoke()
-    } finally {
-      setAutoRenaming(false);
-    }
-  }
-  async function renameSessionFromSidebar(session) {
-    if (!session) return;
-    const isCurrent = session.sessionKey === activeKeyRef.current || session.path === snapshotRef.current?.state?.sessionFile;
-    if (!isCurrent) await switchSession(session);
-    const title = session.name || session.firstMessage || conversationTitle;
-    setRenameDraft(title);
-    setRenaming(true);
-  }
+  const {
+    switchSession,
+    newThread,
+    reconnect,
+    selectModel,
+    selectThinkingLevel,
+    compactContext,
+    cloneSession,
+    forkMessage,
+    switchWorkspace,
+    send,
+    abortRun,
+    setSessionFlag,
+    closeBackgroundWorker,
+    beginRename,
+    cancelRename,
+    saveRename,
+    autoRenameSession,
+    renameSessionFromSidebar,
+  } = useSessionController({
+    api,
+    invoke,
+    run,
+    cmd,
+    apply,
+    loadLists,
+    loadSessions,
+    clearStream,
+    pinToBottom,
+    focusComposer,
+    pushToast,
+    trRef,
+    activeKeyRef,
+    snapshotRef,
+    busyRef,
+    messagesRef,
+    messagesVersionRef,
+    selectionEpoch,
+    pending,
+    switchingRef,
+    pendingBottomPinKey,
+    autoFollowRef,
+    wasAtBottom,
+    abortedSessionsRef,
+    autoTitledSessions,
+    aiTitledSessions,
+    manuallyRenamedSessions,
+    draftRevisions,
+    composerRef,
+    models,
+    busy,
+    working,
+    compacting,
+    status,
+    error,
+    draft,
+    attachments,
+    renameDraft,
+    autoRenaming,
+    conversationTitle,
+    setLevels,
+    setSwitching,
+    setRetrySession,
+    setError,
+    setAtBottom,
+    setTools,
+    setAttachments,
+    setCompacting,
+    setBusy,
+    setTurnStartedAt,
+    setRetryAt,
+    setSessions,
+    setWorkerThreads,
+    setRenaming,
+    setRenameDraft,
+    setAutoRenaming,
+    setPendingResume,
+    queuePendingModel,
+    queuePendingThinking,
+    updateSessionQueue,
+    updateDraft,
+    setDraft,
+    setPendingUserMsg,
+  });
+  switchSessionRef.current = switchSession;
 
-  function runPaletteAction(action) {
+  const isFirstThemeRender = useRef(true);
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isFirstThemeRender.current) {
+      isFirstThemeRender.current = false;
+    } else {
+      root.classList.add('theme-switching');
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          root.classList.remove('theme-switching');
+        });
+      });
+    }
+    root.dataset.theme = paletteTheme;
+    try {
+      localStorage.setItem('pi-theme', paletteTheme);
+    } catch {}
+    void api.invoke('set_theme', { theme: paletteTheme }).catch(() => {});
+  }, [paletteTheme]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+  }, [lang]);
+
+  useLayoutEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const height = Math.min(el.scrollHeight, 180);
+    el.style.height = `${height}px`;
+    el.style.overflowY = el.scrollHeight > 180 ? 'auto' : 'hidden';
+  }, [draft]);
+
+  useKeyboardShortcuts({
+    busy,
+    paletteOpen,
+    renaming,
+    hasRequests: requests.length > 0,
+    retryAt,
+    threadSearchOpen,
+    threadSearchRef,
+    toggleSidebar,
+    setPaletteOpen,
+    focusComposer,
+    newThread,
+    setProcessOpen,
+    toggleSettings,
+    setThreadSearchOpen,
+    setThreadSearch,
+    abortRun,
+    scrollToBottom,
+  });
+
+  const quoteText = useCallback((source) => {
+    const cleaned = String(source || '').trim();
+    if (!cleaned) return;
+    const excerpt = cleaned.length > 600 ? `${cleaned.slice(0, 600)}…` : cleaned;
+    const quoted = excerpt
+      .split(/\r?\n/)
+      .map((line) => `> ${line}`)
+      .join('\n');
+    const currentDraft = drafts.current.get(activeKeyRef.current) || '';
+    const next = currentDraft.trim() ? `${currentDraft.replace(/\s+$/, '')}\n\n${quoted}\n\n` : `${quoted}\n\n`;
+    updateDraft(activeKeyRef.current, next);
+    setDraft(next);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }, [updateDraft]);
+
+  const resumeInterruptedTask = useCallback(async () => {
+    const key = activeKeyRef.current;
+    setPendingResume(false);
+    await run(async () => {
+      const next = await invoke('resume_task', { sessionKey: key });
+      if (activeKeyRef.current === key && next) apply(next);
+    });
+  }, [apply, invoke, run]);
+
+  const dismissPendingResume = useCallback(async () => {
+    const key = activeKeyRef.current;
+    setPendingResume(false);
+    try {
+      await invoke('dismiss_resume', { sessionKey: key });
+    } catch {}
+  }, [invoke]);
+
+  const runSetupInstall = useCallback(async (action) => {
+    if (setupInstalling) return;
+    setSetupInstalling(true);
+    setSetupLogs([]);
+    setSetupResultMessage('');
+    setSetupResultTone('');
+    try {
+      const res = await api.invoke('run_setup_install', { action });
+      if (res?.ok) {
+        if (res.needsRestart) {
+          setSetupResultTone('ok');
+          setSetupResultMessage(trRef.current('setup.doneRestart'));
+        } else {
+          setSetupResultTone('ok');
+          setSetupResultMessage(trRef.current('setup.doneOk'));
+          const refreshed = await checkEnvironment();
+          if (refreshed?.ok) {
+            try {
+              apply(await invoke('boot'));
+              setWorkerThreads(await invoke('threads'));
+              await loadLists();
+              setSetupOpen(false);
+            } catch {}
+          }
+        }
+      } else {
+        setSetupResultTone('danger');
+        setSetupResultMessage(trRef.current('setup.failed', { error: res?.error || `exit ${res?.code ?? '?'}` }));
+      }
+    } catch (err) {
+      setSetupResultTone('danger');
+      setSetupResultMessage(trRef.current('setup.failed', { error: err?.message || String(err) }));
+    } finally {
+      setSetupInstalling(false);
+    }
+  }, [apply, checkEnvironment, invoke, loadLists, setupInstalling]);
+
+  const dismissUntestedNotice = useCallback(() => {
+    if (untestedNotice?.version) {
+      try {
+        localStorage.setItem(`pi-seen-untested-${untestedNotice.version}`, '1');
+      } catch {}
+    }
+    setUntestedNotice(null);
+  }, [untestedNotice]);
+
+  // Stable callbacks for React.memo(Sidebar) and React.memo(Composer)
+  const handleOpenPalette = useCallback(() => setPaletteOpen(true), []);
+  const handleChooseWorkspace = useCallback(() => {
+    void run(async () => {
+      const s = await invoke('choose_workspace');
+      if (s) {
+        apply(s);
+        await loadLists({ forceSessions: true });
+      }
+    });
+  }, [apply, invoke, loadLists, run]);
+  const handleRefreshLists = useCallback(() => {
+    void run(() => loadLists({ forceSessions: true }));
+  }, [loadLists, run]);
+  const handleReloadSessions = useCallback(() => {
+    void loadSessions(activeKeyRef.current, { force: true });
+  }, [loadSessions]);
+  const handleChangeDraft = useCallback((value) => {
+    updateDraft(activeKeyRef.current, value);
+    setDraft(value);
+  }, [updateDraft]);
+  const handleAddAttachments = useCallback((items) => {
+    setAttachments((old) => [...old, ...items].slice(0, 5));
+  }, []);
+  const handleRemoveAttachment = useCallback((id) => {
+    setAttachments((old) => old.filter((item) => item.id !== id));
+  }, []);
+
+  const runPaletteAction = useCallback((action) => {
     setPaletteOpen(false);
     if (action.id === 'new') void newThread();
     else if (action.id === 'toggle-sidebar') {
@@ -1734,19 +908,12 @@ function App() {
     else if (action.id === 'commands') toggleSkills();
     else if (action.id === 'theme') cycleTheme();
     else if (action.id === 'lang') toggleLang();
-    else if (action.id === 'workspace') {
-      void run(async () => {
-        const s = await invoke('choose_workspace');
-        if (s) {
-          apply(s);
-          await loadLists({ forceSessions: true });
-        }
-      });
-    } else if (action.id.startsWith('ws:')) void switchWorkspace(action.payload.cwd);
+    else if (action.id === 'workspace') handleChooseWorkspace();
+    else if (action.id.startsWith('ws:')) void switchWorkspace(action.payload.cwd);
     else if (action.id === 'export') {
       void run(async () => {
         const out = await invoke('export', { sessionKey: activeKeyRef.current });
-        if (out) pushToast(tr('toast.exported'), 'ok');
+        if (out) pushToast(trRef.current('toast.exported'), 'ok');
       });
     } else if (action.id === 'handoff') void run(() => invoke('open_cli', { sessionKey: activeKeyRef.current, resume: true }));
     else if (action.id.startsWith('model:')) void selectModel(action.payload.provider, action.payload.modelId);
@@ -1759,7 +926,29 @@ function App() {
     } else if (action.id.startsWith('session:')) {
       void switchSession(action.payload.session);
     }
-  }
+  }, [
+    autoRenameSession,
+    beginRename,
+    cloneSession,
+    compactContext,
+    cycleTheme,
+    focusComposer,
+    handleChooseWorkspace,
+    invoke,
+    newThread,
+    openSettings,
+    pushToast,
+    run,
+    selectModel,
+    selectThinkingLevel,
+    switchSession,
+    switchWorkspace,
+    toggleLang,
+    toggleSidebar,
+    toggleSkills,
+    toggleTree,
+    updateDraft,
+  ]);
 
   const visibleNotices = useMemo(
     () =>
@@ -1787,6 +976,7 @@ function App() {
     }
     return [...base, { message: pendingUserMsg.message, steps: [], toolResults: [], totalDurationMs: 0 }];
   }, [activeKey, messages, pendingUserMsg]);
+
   const liveSteps = useMemo(() => convertToolsToSteps(tools), [tools]);
   const isTurnLive = busy || Boolean(partial) || liveSteps.length > 0;
   const { settledTranscript, liveTurn } = useMemo(() => {
@@ -1804,7 +994,7 @@ function App() {
       if (Array.isArray(entry.steps)) trailingSteps.push(...entry.steps);
     }
     const lastTrailingAssistant = [...trailing].reverse().find((e) => e.message?.role === 'assistant')?.message;
-    let liveMessage = partial || lastTrailingAssistant || { role: 'assistant', content: [] };
+    const liveMessage = partial || lastTrailingAssistant || { role: 'assistant', content: [] };
     if (partial && trailing.length) {
       for (const entry of trailing) {
         if (entry.message?.role === 'assistant') {
@@ -1820,6 +1010,7 @@ function App() {
       liveTurn: { message: liveMessage, steps: trailingSteps },
     };
   }, [isTurnLive, partial, transcript]);
+
   const { threadMatches, processMatchSet } = useMemo(() => {
     const q = threadSearch.trim().toLowerCase();
     if (!threadSearchOpen || !q) return { threadMatches: [], processMatchSet: new Set() };
@@ -1860,18 +1051,37 @@ function App() {
     if (activeMatchTranscriptIndex < 0 || !threadRef.current) return;
     const target = threadRef.current.querySelector(`[data-message-index="${activeMatchTranscriptIndex}"]`);
     target?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
-  }, [activeMatchTranscriptIndex, threadMatchIndex]);
+  }, [activeMatchTranscriptIndex, threadMatchIndex, threadRef]);
+
+  // Clear CSS highlights only on unmount or when search closes/empties (not on every streaming chunk).
+  const lastHighlightAtRef = useRef(0);
+  const highlightTimerRef = useRef(0);
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      if (typeof CSS !== 'undefined' && CSS.highlights) {
+        CSS.highlights.delete('pi-search');
+        CSS.highlights.delete('pi-search-active');
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return undefined;
     const q = threadSearch.trim().toLowerCase();
     const root = threadRef.current;
     if (!threadSearchOpen || !q || !root) {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = 0;
+      }
       CSS.highlights.delete('pi-search');
       CSS.highlights.delete('pi-search-active');
       return undefined;
     }
     const runHighlight = () => {
+      highlightTimerRef.current = 0;
+      lastHighlightAtRef.current = performance.now();
       const otherRanges = [];
       const activeRanges = [];
       const activeEl =
@@ -1900,18 +1110,26 @@ function App() {
       if (activeRanges.length) CSS.highlights.set('pi-search-active', new Highlight(...activeRanges));
       else CSS.highlights.delete('pi-search-active');
     };
-    const timer = partial ? setTimeout(runHighlight, 200) : 0;
-    if (!partial) runHighlight();
-    return () => {
-      if (timer) clearTimeout(timer);
-      CSS.highlights.delete('pi-search');
-      CSS.highlights.delete('pi-search-active');
-    };
-  }, [activeMatchTranscriptIndex, messages, partial, threadSearch, threadSearchOpen]);
+    if (!partial) {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = 0;
+      }
+      runHighlight();
+      return undefined;
+    }
+    const elapsed = performance.now() - lastHighlightAtRef.current;
+    if (elapsed >= 250) {
+      runHighlight();
+    } else if (!highlightTimerRef.current) {
+      highlightTimerRef.current = setTimeout(runHighlight, 250 - elapsed);
+    }
+    return undefined;
+  }, [activeMatchTranscriptIndex, messages, partial, threadRef, threadSearch, threadSearchOpen]);
 
   useEffect(() => {
     if (treeOpen && status === 'connected') void loadBranchTree(activeKey);
-  }, [activeKey, messages.length, treeOpen]);
+  }, [activeKey, loadBranchTree, messages.length, status, treeOpen]);
 
   const hasBackgroundBusy = useMemo(
     () => workerThreads.some((t) => t.busy || t.pendingResume || t.hasPendingInput),
@@ -1941,23 +1159,15 @@ function App() {
         sessionsError={sessionsError}
         collapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
-        onOpenPalette={() => setPaletteOpen(true)}
-        onNewThread={() => void newThread()}
-        onChooseWorkspace={() =>
-          run(async () => {
-            const s = await invoke('choose_workspace');
-            if (s) {
-              apply(s);
-              await loadLists({ forceSessions: true });
-            }
-          })
-        }
-        onRefreshLists={() => run(() => loadLists({ forceSessions: true }))}
-        onReloadSessions={() => void loadSessions(activeKeyRef.current, { force: true })}
-        onSwitchSession={(s) => void switchSession(s)}
-        onRenameSession={(s) => void renameSessionFromSidebar(s)}
-        onSetSessionFlag={(s, flag, enabled) => void setSessionFlag(s, flag, enabled)}
-        onCloseWorker={(key) => void closeBackgroundWorker(key)}
+        onOpenPalette={handleOpenPalette}
+        onNewThread={newThread}
+        onChooseWorkspace={handleChooseWorkspace}
+        onRefreshLists={handleRefreshLists}
+        onReloadSessions={handleReloadSessions}
+        onSwitchSession={switchSession}
+        onRenameSession={renameSessionFromSidebar}
+        onSetSessionFlag={setSessionFlag}
+        onCloseWorker={closeBackgroundWorker}
         onToggleSettings={toggleSettings}
       />
       <main>
@@ -2136,21 +1346,11 @@ function App() {
                   onChange={(e) => setThreadSearch(e.target.value)}
                   placeholder={tr('thread.searchPlaceholder')}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && threadMatches.length) {
+                    if (e.key === 'Enter' && !e.nativeEvent?.isComposing && e.keyCode !== 229 && threadMatches.length) {
                       e.preventDefault();
                       setThreadMatchIndex((i) => (e.shiftKey ? (i - 1 + threadMatches.length) % threadMatches.length : (i + 1) % threadMatches.length));
                     }
-                    if (e.key === 'End' && !paletteOpen && !renaming && !requests.length) {
-        const target = e.target;
-        const tag = target?.tagName?.toLowerCase?.() || '';
-        const isEditable = target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
-        if (!isEditable) {
-          e.preventDefault();
-          scrollToBottom();
-          return;
-        }
-      }
-      if (e.key === 'Escape') {
+                    if (e.key === 'Escape') {
                       e.preventDefault();
                       setThreadSearchOpen(false);
                       setThreadSearch('');
@@ -2176,7 +1376,7 @@ function App() {
                 >
                   ↓
                 </button>
-              <button
+                <button
                   type="button"
                   aria-label={tr('thread.searchClose')}
                   onClick={() => {
@@ -2289,18 +1489,15 @@ function App() {
             <Composer
               composerRef={composerRef}
               draft={draft}
-              onChangeDraft={(value) => {
-                updateDraft(activeKeyRef.current, value);
-                setDraft(value);
-              }}
+              onChangeDraft={handleChangeDraft}
               attachments={attachments}
-              queuedMessages={queuedBySession[activeKey] || []}
-              onSteerQueued={(id) => void steerQueuedItem(id)}
-              onRemoveQueued={(id) => removeQueuedItem(id)}
+              queuedMessages={queuedBySession[activeKey] || EMPTY_ARRAY}
+              onSteerQueued={steerQueuedItem}
+              onRemoveQueued={removeQueuedItem}
               pendingModel={pendingModelBySession[activeKey] || null}
               pendingThinking={pendingThinkingBySession[activeKey] || ''}
-              onAddAttachments={(items) => setAttachments((old) => [...old, ...items].slice(0, 5))}
-              onRemoveAttachment={(id) => setAttachments((old) => old.filter((item) => item.id !== id))}
+              onAddAttachments={handleAddAttachments}
+              onRemoveAttachment={handleRemoveAttachment}
               onNotify={pushToast}
               commands={commands}
               models={models}
@@ -2313,11 +1510,11 @@ function App() {
               compacting={compacting}
               retryAt={retryAt}
               status={status}
-              onSelectModel={(provider, modelId, label) => void selectModel(provider, modelId, label)}
-              onSelectThinkingLevel={(level) => void selectThinkingLevel(level)}
-              onSend={(steer) => void send(steer)}
-              onAbort={() => void abortRun()}
-              onCompact={() => void compactContext()}
+              onSelectModel={selectModel}
+              onSelectThinkingLevel={selectThinkingLevel}
+              onSend={send}
+              onAbort={abortRun}
+              onCompact={compactContext}
             />
           </div>
 
@@ -2447,7 +1644,11 @@ function App() {
           key={chosen.id}
           request={chosen}
           onRespond={async (value) => {
-            await invoke('ui_response', { sessionKey: activeKeyRef.current, id: chosen.id, ...value });
+            try {
+              await invoke('ui_response', { sessionKey: activeKeyRef.current, id: chosen.id, ...value });
+            } catch (err) {
+              if (!String(err?.message || '').includes('该请求已结束')) throw err;
+            }
             setRequests((old) => old.filter((r) => r.id !== chosen.id));
           }}
         />

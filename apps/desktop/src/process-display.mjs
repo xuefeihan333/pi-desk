@@ -541,7 +541,7 @@ const VALID_STEP_STATUSES = new Set(["pending", "in_progress", "done", "skipped"
  * Extracts the latest `plan_steps` checklist from a turn's steps and removes
  * `plan_steps` calls from the flat activity list so they don't duplicate.
  */
-export function extractPlanSteps(steps = []) {
+export function extractPlanSteps(steps = [], { settled = false, hasText = false, failed = false } = {}) {
   let planSteps = [];
   const activitySteps = [];
 
@@ -560,6 +560,15 @@ export function extractPlanSteps(steps = []) {
       continue;
     }
     activitySteps.push(step);
+  }
+
+  if (settled && planSteps.length > 0) {
+    planSteps = planSteps.map((item) => {
+      if (item.status === "in_progress") {
+        return { ...item, status: hasText && !failed ? "done" : "failed" };
+      }
+      return item;
+    });
   }
 
   return { planSteps, activitySteps };

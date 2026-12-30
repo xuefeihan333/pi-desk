@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   commandSourceLabel,
   formatDroppedPath,
@@ -164,12 +164,16 @@ function ComposerPicker({ label, title, currentLabel, options, activeKey, disabl
   const wrapRef = useRef();
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) return;
     const currentIdx = Math.max(
       0,
       options.findIndex((o) => o.key === activeKey),
     );
     setHighlight(currentIdx);
+  }, [activeKey, open, options]);
+
+  useEffect(() => {
+    if (!open) return undefined;
     const onDown = (event) => {
       if (wrapRef.current && !wrapRef.current.contains(event.target)) setOpen(false);
     };
@@ -195,7 +199,7 @@ function ComposerPicker({ label, title, currentLabel, options, activeKey, disabl
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [activeKey, highlight, onPick, open, options]);
+  }, [highlight, onPick, open, options]);
 
   return (
     <div className={`composer-picker ${className}`} ref={wrapRef}>
@@ -274,7 +278,7 @@ function CompactingBar({ compacting }) {
   );
 }
 
-export function Composer({
+export const Composer = memo(function Composer({
   composerRef,
   draft,
   onChangeDraft,
@@ -310,6 +314,8 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const fileInputRef = useRef();
+  const composingRef = useRef(false);
+  const lastCompositionEndRef = useRef(0);
 
   const slashMatch = useMemo(() => {
     if (slashDismissed) return null;
@@ -409,8 +415,19 @@ export function Composer({
     void ingestImageFiles(imageFiles);
   }
 
+  function isImeComposing(e) {
+    return (
+      e.nativeEvent?.isComposing ||
+      e.keyCode === 229 ||
+      e.key === 'Process' ||
+      composingRef.current ||
+      Date.now() - lastCompositionEndRef.current < 40
+    );
+  }
+
   function handleKeyDown(e) {
-    if (slashMatch && !e.nativeEvent.isComposing) {
+    if (isImeComposing(e)) return;
+    if (slashMatch) {
       const items = slashMatch.flat;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -436,7 +453,7 @@ export function Composer({
         return;
       }
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       onSend(e.ctrlKey);
     }
@@ -625,6 +642,13 @@ export function Composer({
           aria-label={tr('composer.inputLabel')}
           value={draft}
           onChange={(e) => onChangeDraft(e.target.value)}
+          onCompositionStart={() => {
+            composingRef.current = true;
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false;
+            lastCompositionEndRef.current = Date.now();
+          }}
           onPaste={handlePaste}
           placeholder={dragging ? tr('composer.placeholderDrag') : tr('composer.placeholder')}
           onKeyDown={handleKeyDown}
@@ -738,4 +762,4 @@ export function Composer({
       </form>
     </div>
   );
-}
+});

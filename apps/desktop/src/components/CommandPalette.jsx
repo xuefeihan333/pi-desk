@@ -238,7 +238,7 @@ export function CommandPalette({
                 e.preventDefault();
                 setSelectedIndex((i) => Math.max(i - 1, 0));
               }
-              if (e.key === 'Enter' && actions[selectedIndex]) {
+              if (e.key === 'Enter' && !e.nativeEvent?.isComposing && e.keyCode !== 229 && actions[selectedIndex]) {
                 e.preventDefault();
                 onRunAction(actions[selectedIndex]);
               }

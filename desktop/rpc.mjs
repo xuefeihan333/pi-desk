@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { createLineReader, assertPendingRoom, DEFAULT_MAX_PENDING } from './safe-lines.mjs';
 
 /**
@@ -36,9 +37,14 @@ export class CliBridge extends EventEmitter {
       onOversized: length => this.diagnose('oversized', `单行消息 ${length} 字节，超过上限已跳过`),
     });
 
+    const stderrDecoder = new StringDecoder('utf8');
     child.stdout.on('data', chunk => reader.push(chunk));
     child.stdout.on('end', () => reader.end());
-    child.stderr.on('data', chunk => this.emit('diagnostic', chunk.toString().slice(-3000)));
+    child.stderr.on('data', chunk => this.emit('diagnostic', stderrDecoder.write(chunk).slice(-3000)));
+    child.stderr.on('end', () => {
+      const tail = stderrDecoder.end();
+      if (tail) this.emit('diagnostic', tail.slice(-3000));
+    });
     child.stdin.on('error', () => {});
 
     const fail = error => {
@@ -95,6 +101,19 @@ export class CliBridge extends EventEmitter {
     });
   }
 
+  forceKillTree(child) {
+    if (process.platform === 'win32' && child.pid) {
+      try {
+        const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        killer.unref?.();
+      } catch {}
+    }
+    try { child.kill('SIGKILL'); } catch {}
+  }
+
   async stop({ immediate = false } = {}) {
     const child = this.child;
     if (!child) return;
@@ -105,16 +124,21 @@ export class CliBridge extends EventEmitter {
     const done = new Promise(resolve => child.once('exit', resolve));
     if (immediate) {
       try { child.stdin.destroy(); } catch {}
-      try { child.kill('SIGKILL'); } catch {}
+      this.forceKillTree(child);
       await Promise.race([done, new Promise(resolve => setTimeout(resolve, 300))]);
-      this.child = null;
-      return;
+    } else {
+      try { child.stdin.end(); } catch {}
+      const timer = setTimeout(() => {
+        this.forceKillTree(child);
+      }, 1500);
+      await Promise.race([done, new Promise(resolve => setTimeout(resolve, 2200))]);
+      clearTimeout(timer);
     }
-    try { child.stdin.end(); } catch {}
-    const timer = setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch {}
-    }, 1500);
-    await Promise.race([done, new Promise(resolve => setTimeout(resolve, 2200))]);
-    clearTimeout(timer);
+    if (this.child === child) this.child = null;
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error('CLI 已停止'));
+    }
+    this.pending.clear();
   }
 }

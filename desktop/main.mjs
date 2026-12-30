@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, screen } from 'electron';
 import { writeFileSync, existsSync, mkdirSync, copyFileSync, watch, openSync, readSync, closeSync } from 'node:fs';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -115,6 +115,7 @@ let saveTimer = null;
 let sessionsRootWatcher = null;
 let sessionsRootWatchDir = '';
 let sessionsRootDebounce = null;
+let activeSetupChild = null;
 
 function isDarkTheme(theme = themePreference) {
   if (theme === 'dark') return true;
@@ -741,6 +742,11 @@ async function startWorker({
   });
 
   bridge.on('disconnected', (error) => {
+    if (worker.navigateWaiter) {
+      const waiter = worker.navigateWaiter;
+      worker.navigateWaiter = null;
+      waiter.resolve({ status: 'disconnected', error: String(error || '') });
+    }
     if (workers.get(worker.key) === worker && worker.bridge === bridge && !stopping) {
       diagnostics.write('error', `worker:${worker.key}`, `disconnected: ${error}`);
       if (worker.busy) {
@@ -835,8 +841,7 @@ function startSessionsRootWatch() {
       if (filename && !String(filename).toLowerCase().endsWith('.jsonl')) return;
       if (filename) {
         const changedPath = resolve(rootDir, String(filename));
-        const activeWorker = workers.get(activeKey);
-        if (activeWorker?.sessionFile && sameSessionPath(activeWorker.sessionFile, changedPath) && activeWorker.connection === 'connected') {
+        if ([...workers.values()].some((w) => w?.sessionFile && w.connection === 'connected' && sameSessionPath(w.sessionFile, changedPath))) {
           return;
         }
       }
@@ -1086,8 +1091,6 @@ const commands = new Set([
   'follow_up',
   'abort',
   'clear_queue',
-  'new_session',
-  'switch_session',
   'set_model',
   'set_thinking_level',
   'set_session_name',
@@ -1153,7 +1156,7 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
           const activeSaved = resumable.find((w) => w.key === selected || w.sessionFile === selected) || resumable[0];
           // Lazy-start: only boot the active session plus any sessions that had unfinished work.
           const toBoot = resumable.filter((w) => w === activeSaved || w.busy || w.resumeTask);
-          await Promise.all(
+          const results = await Promise.allSettled(
             toBoot.map((w) =>
               startWorker({
                 sessionFile: w.sessionFile,
@@ -1165,11 +1168,20 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
               }),
             ),
           );
-          activeKey = activeSaved.key || activeSaved.sessionFile;
-          save();
-          startSessionsRootWatch();
-          publishThreads();
-          return publishSnapshot(getWorker(activeKey));
+          results.forEach((res, idx) => {
+            if (res.status === 'rejected') {
+              diagnostics.write('warn', 'boot', `failed to restore worker ${toBoot[idx]?.key}: ${res.reason?.message || res.reason}`);
+            }
+          });
+          const preferredKey = activeSaved.key || activeSaved.sessionFile;
+          const liveActive = workers.get(preferredKey) || [...workers.values()].find((w) => w.connection === 'connected');
+          if (liveActive) {
+            activeKey = liveActive.key;
+            save();
+            startSessionsRootWatch();
+            publishThreads();
+            return publishSnapshot(liveActive);
+          }
         }
         const initialSnap = await startWorker({ cwd });
         startSessionsRootWatch();
@@ -1404,15 +1416,24 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
       `[Environment]::SetEnvironmentVariable('PI_CODING_AGENT_DIR','${runtime.agentDir.replaceAll("'", "''")}'); ${command}`,
       'utf16le',
     ).toString('base64');
-    await exec(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-Command',
-        `Start-Process powershell.exe -WorkingDirectory '${w.cwd.replaceAll("'", "''")}' -ArgumentList '-NoExit', '-EncodedCommand', '${encoded}'`,
-      ],
-      { windowsHide: true },
-    );
+    try {
+      await exec(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `Start-Process powershell.exe -WorkingDirectory '${w.cwd.replaceAll("'", "''")}' -ArgumentList '-NoExit', '-EncodedCommand', '${encoded}'`,
+        ],
+        { windowsHide: true },
+      );
+    } catch (err) {
+      if (value.resume) {
+        w.error = `启动 PowerShell 失败：${err?.message || err}`;
+        send({ type: 'harbor_connection', sessionKey: w.key, state: 'closed', error: w.error, revision: w.clock.revision });
+        publishThreads();
+      }
+      throw err;
+    }
     return;
   }
 
@@ -1436,6 +1457,7 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
   }
 
   if (method === 'run_setup_install') {
+    if (activeSetupChild) throw new Error('已有环境安装任务正在执行，请稍候');
     const allowedActions = new Set(['install-pi', 'upgrade-pi', 'install-node', 'upgrade-node']);
     const action = String(value?.action || '');
     if (!allowedActions.has(action)) throw new Error('Unsupported setup action');
@@ -1459,6 +1481,14 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
         windowsHide: true,
         shell: false,
       });
+      activeSetupChild = child;
+      let settled = false;
+      const finish = (payload) => {
+        if (settled) return;
+        settled = true;
+        if (activeSetupChild === child) activeSetupChild = null;
+        resolvePromise(payload);
+      };
       const emitChunk = (chunk) => {
         const text = String(chunk || '').replace(/\r/g, '\n');
         for (const line of text.split('\n')) {
@@ -1472,7 +1502,7 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
         const msg = err?.message || String(err);
         diagnostics.write('error', 'setup', `setup failed: ${msg}`);
         send({ type: 'harbor_setup_progress', line: msg, done: true, ok: false, error: msg });
-        resolvePromise({ ok: false, error: msg, needsRestart: plan.needsRestart });
+        finish({ ok: false, error: msg, needsRestart: plan.needsRestart });
       });
       child.once('close', (code) => {
         const ok = code === 0;
@@ -1486,7 +1516,7 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
           code,
           needsRestart: plan.needsRestart,
         });
-        resolvePromise({ ok, code, needsRestart: plan.needsRestart });
+        finish({ ok, code, needsRestart: plan.needsRestart });
       });
     });
   }
@@ -1556,15 +1586,18 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
       }, 15000);
     });
     w.clock.advance();
+    let navOutcome;
     try {
       await w.bridge.request('prompt', {
         message: `/pi-navigate ${entryId}${summarize ? ' summarize' : ''}`,
       });
-      await navDone;
+      navOutcome = await navDone;
     } finally {
       clearTimeout(navTimer);
       if (w.navigateWaiter?.targetId === entryId) w.navigateWaiter = null;
     }
+    if (navOutcome?.status === 'timeout') throw new Error('分支切换超时，请重试');
+    if (navOutcome?.status === 'disconnected') throw new Error('分支切换期间连接已断开');
     sessionCache.invalidate();
     return publishSnapshot(w, { refreshMessages: true });
   }
@@ -1642,24 +1675,21 @@ ipcMain.handle('harbor:invoke', async (event, method, value = {}) => {
       w.retryAt = 0;
       w.resumeTask = false;
       w.pendingResume = false;
-      await w.bridge.request('clear_queue');
-      await w.bridge.request('abort_retry');
+      await w.bridge.request('clear_queue').catch(() => {});
+      await w.bridge.request('abort_retry').catch(() => {});
     }
     if (value.type === 'prompt') {
       w.pendingResume = false;
       w.resumeTask = false;
     }
-    if (value.type === 'new_session' && w.busy) {
-      throw new Error('请先等待当前会话完成，或新建并行对话');
-    }
     const { type, sessionKey: _key, ...fields } = value;
     w.clock.advance();
     const timeout = type === 'compact' ? 300000 : 120000;
     const result = await w.bridge.request(type, fields, timeout);
-    if (['new_session', 'switch_session', 'set_model', 'set_thinking_level', 'set_session_name', 'compact', 'clone'].includes(type)) {
+    if (['set_model', 'set_thinking_level', 'set_session_name', 'compact', 'clone'].includes(type)) {
       const state = await w.bridge.request('get_state');
       lockWorker(w, state.sessionFile);
-      if (type === 'new_session' || type === 'switch_session' || type === 'compact' || type === 'clone') {
+      if (type === 'compact' || type === 'clone') {
         sessionCache.invalidate();
         await publishSnapshot(w, { refreshMessages: true });
       } else {
@@ -1689,16 +1719,30 @@ app.whenReady().then(() => {
     if (initial.windowBounds) windowBounds = sanitizeWindowBounds(initial.windowBounds);
   } catch {}
   const initialBounds = sanitizeWindowBounds(windowBounds);
+  let safePosition = {};
+  if (initialBounds.x !== undefined && initialBounds.y !== undefined) {
+    const displays = screen.getAllDisplays();
+    const visible = displays.some(({ workArea: wa }) =>
+      initialBounds.x + initialBounds.width > wa.x + 80 &&
+      initialBounds.x < wa.x + wa.width - 80 &&
+      initialBounds.y + initialBounds.height > wa.y + 80 &&
+      initialBounds.y < wa.y + wa.height - 80,
+    );
+    if (visible) safePosition = { x: initialBounds.x, y: initialBounds.y };
+  }
   nativeTheme.themeSource = themePreference;
+  const iconPath = app.isPackaged
+    ? join(process.resourcesPath, 'app.asar.unpacked', 'desktop', 'icon.ico')
+    : join(here, 'icon.ico');
   window = new BrowserWindow({
     width: initialBounds.width,
     height: initialBounds.height,
-    ...(initialBounds.x !== undefined ? { x: initialBounds.x, y: initialBounds.y } : {}),
+    ...safePosition,
     minWidth: 760,
     minHeight: 580,
     show: false,
     title: 'PI',
-    icon: join(here, 'icon.ico'),
+    icon: iconPath,
     backgroundColor: resolveWindowBg(themePreference),
     titleBarStyle: 'hidden',
     ...(process.platform === 'win32' ? { titleBarOverlay: resolveTitleBarOverlay(themePreference) } : {}),
@@ -1796,6 +1840,10 @@ app.on('before-quit', (event) => {
   quitting = true;
   stopping = true;
   stopSessionsRootWatch();
+  if (activeSetupChild) {
+    try { activeSetupChild.kill('SIGKILL'); } catch {}
+    activeSetupChild = null;
+  }
   if (window && !window.isDestroyed()) window.hide();
   for (const worker of workers.values()) {
     if (worker.busy) worker.resumeTask = true;

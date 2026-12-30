@@ -180,6 +180,33 @@ test("formatDurationShort, computeDiffStats, describeActivityRow, and extractPla
   ]);
   assert.equal(activitySteps.length, 1);
   assert.equal(activitySteps[0].name, "read");
+
+  const settledOk = extractPlanSteps(
+    [{ kind: "tool", name: "plan_steps", args: { steps: [{ title: "Step A", status: "in_progress" }, { title: "Step B", status: "pending" }] } }],
+    { settled: true, hasText: true },
+  );
+  assert.deepEqual(settledOk.planSteps, [
+    { title: "Step A", status: "done" },
+    { title: "Step B", status: "pending" },
+  ]);
+
+  const settledFailed = extractPlanSteps(
+    [{ kind: "tool", name: "plan_steps", args: { steps: [{ title: "Step A", status: "in_progress" }, { title: "Step B", status: "pending" }] } }],
+    { settled: true, hasText: true, failed: true },
+  );
+  assert.deepEqual(settledFailed.planSteps, [
+    { title: "Step A", status: "failed" },
+    { title: "Step B", status: "pending" },
+  ]);
+
+  const settledInterrupted = extractPlanSteps(
+    [{ kind: "tool", name: "plan_steps", args: { steps: [{ title: "Step A", status: "in_progress" }, { title: "Step B", status: "pending" }] } }],
+    { settled: true, hasText: false },
+  );
+  assert.deepEqual(settledInterrupted.planSteps, [
+    { title: "Step A", status: "failed" },
+    { title: "Step B", status: "pending" },
+  ]);
 });
 
 test("isSessionEffectivelyArchived auto-archives inactive sessions older than 7 days while preserving pinned and restored ones", () => {

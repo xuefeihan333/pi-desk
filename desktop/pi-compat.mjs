@@ -7,7 +7,7 @@
  */
 
 export const MIN_PI = '1.7.0';
-export const TESTED_PI = '1.10.0';
+export const TESTED_PI = '1.11.0';
 
 export function parseVersion(text) {
   const match = /^[0-9]+\.[0-9]+\.[0-9]+/.exec(String(text ?? '').trim());

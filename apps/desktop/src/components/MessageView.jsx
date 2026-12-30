@@ -247,9 +247,11 @@ function StepRow({ step, defaultOpen }) {
             {step.text.length > 64 ? '…' : ''}
           </span>
         </summary>
-        <div className="tool-detail">
-          <pre>{step.text}</pre>
-        </div>
+        {open && (
+          <div className="tool-detail">
+            <pre>{step.text}</pre>
+          </div>
+        )}
       </details>
     );
   }
@@ -265,9 +267,11 @@ function StepRow({ step, defaultOpen }) {
             {step.text.length > 64 ? '…' : ''}
           </span>
         </summary>
-        <div className="tool-detail">
-          <pre>{step.text}</pre>
-        </div>
+        {open && (
+          <div className="tool-detail">
+            <pre>{step.text}</pre>
+          </div>
+        )}
       </details>
     );
   }
@@ -297,72 +301,29 @@ function StepRow({ step, defaultOpen }) {
         {step.running && <span className="tool-status running">{tr('msg.running')}</span>}
         {step.isError && <span className="tool-status failed">{tr('msg.failed')}</span>}
       </summary>
-      <div className="tool-detail">
-        {step.args !== undefined && (
-          <div className="tool-detail-block">
-            <h4>
-              {tr('msg.params')} · {step.name}
-              <span className="detail-source">{meta.label}</span>
-            </h4>
-            <pre>{typeof step.args === 'string' ? step.args : JSON.stringify(step.args, null, 2)}</pre>
-          </div>
-        )}
-        {step.resultText && (
-          <div className={`tool-detail-block ${step.isError ? 'failed' : ''}`}>
-            <h4>{step.isError ? tr('msg.execFailed') : tr('msg.execResult')}</h4>
-            <pre>{step.resultText}</pre>
-          </div>
-        )}
-      </div>
+      {open && (
+        <div className="tool-detail">
+          {step.args !== undefined && (
+            <div className="tool-detail-block">
+              <h4>
+                {tr('msg.params')} · {step.name}
+                <span className="detail-source">{meta.label}</span>
+              </h4>
+              <pre>{typeof step.args === 'string' ? step.args : JSON.stringify(step.args, null, 2)}</pre>
+            </div>
+          )}
+          {step.resultText && (
+            <div className={`tool-detail-block ${step.isError ? 'failed' : ''}`}>
+              <h4>{step.isError ? tr('msg.execFailed') : tr('msg.execResult')}</h4>
+              <pre>{step.resultText}</pre>
+            </div>
+          )}
+        </div>
+      )}
     </details>
   );
 }
 
-export const LiveToolsGroup = memo(function LiveToolsGroup({ tools, processOpen }) {
-  const { lang, tr } = useI18n();
-  const entries = Object.entries(tools || {});
-  if (!entries.length) return null;
-
-  const running = entries.find(([, tool]) => tool.type !== 'tool_execution_end');
-  const failedCount = entries.filter(([, tool]) => tool.isError).length;
-  const activeSummary = running ? summarizeToolCall(running[1].toolName, running[1].args, lang) : '';
-  const headline = running ? `${activeSummary} · ${entries.length}` : tr('msg.actionOther', { count: entries.length });
-
-  return (
-    <details className="process-group live-process" open={processOpen}>
-      <summary>
-        <span className="process-headline">{headline}</span>
-        {failedCount > 0 && <span className="process-error-badge">{tr('msg.failedCount', { count: failedCount })}</span>}
-        <svg className="process-chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M6 4.5 9.5 8 6 11.5" />
-        </svg>
-      </summary>
-      <div className="tool-timeline">
-        {entries.map(([id, tool]) => {
-          const done = tool.type === 'tool_execution_end';
-          const payload = tool.result || tool.partialResult;
-          const resultText = payload ? (typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2)) : '';
-          return (
-            <StepRow
-              key={id}
-              step={{
-                kind: 'tool',
-                id,
-                name: tool.toolName,
-                args: tool.args,
-                resultText,
-                isError: Boolean(tool.isError),
-                done,
-                running: !done,
-              }}
-              defaultOpen={processOpen}
-            />
-          );
-        })}
-      </div>
-    </details>
-  );
-});
 
 export function convertToolsToSteps(tools = {}) {
   return Object.entries(tools || {}).map(([id, tool]) => {
@@ -528,7 +489,11 @@ export const Message = memo(function Message({
       : mergedSteps;
 
   const { planSteps, activitySteps } = !isUser
-    ? extractPlanSteps(effectiveSteps)
+    ? extractPlanSteps(effectiveSteps, {
+        settled: !streaming,
+        hasText: Boolean(text?.trim()),
+        failed: Boolean(m.errorMessage),
+      })
     : { planSteps: [], activitySteps: [] };
 
   const hasProcess = !isUser && activitySteps.length > 0;
@@ -634,7 +599,9 @@ export const Message = memo(function Message({
         {images.length > 0 && (
           <div className="message-images">
             {images.map((img, idx) => {
-              const src = img.url || `data:${img.mimeType || 'image/png'};base64,${img.data}`;
+              const safeUrl = typeof img.url === 'string' && /^(https?:|data:image\/)/i.test(img.url) ? img.url : '';
+              const src = safeUrl || (img.data ? `data:${img.mimeType || 'image/png'};base64,${img.data}` : '');
+              if (!src) return null;
               return (
                 <img
                   key={idx}

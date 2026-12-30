@@ -171,6 +171,14 @@ export function buildSetupInstallPlan(action, envReport) {
       };
     }
     if (envReport?.npmPath) {
+      if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(envReport.npmPath)) {
+        return {
+          command: process.env.ComSpec || 'cmd.exe',
+          args: ['/d', '/s', '/c', `"${envReport.npmPath}" install -g ${PI_PACKAGE}@latest`],
+          displayCommand: SETUP_COMMANDS.installPi,
+          needsRestart: false,
+        };
+      }
       return {
         command: envReport.npmPath,
         args: ['install', '-g', `${PI_PACKAGE}@latest`],

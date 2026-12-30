@@ -171,18 +171,18 @@ test('default RPC line limit accepts a long Pi session response', () => {
   assert.equal(got[0].payload.length, payload.length);
 });
 
-test('Pi 1.10.0 is a verified compatibility target', () => {
-  assert.equal(TESTED_PI, '1.10.0');
-  assert.equal(checkCompatibility('1.10.0').level, 'supported');
-  assert.equal(compatibilityManifest('1.10.0').tested, '1.10.0');
-  assert.equal(compatibilityManifest('1.10.0').min, MIN_PI);
+test('Pi 1.11.0 is a verified compatibility target', () => {
+  assert.equal(TESTED_PI, '1.11.0');
+  assert.equal(checkCompatibility('1.11.0').level, 'supported');
+  assert.equal(compatibilityManifest('1.11.0').tested, '1.11.0');
+  assert.equal(compatibilityManifest('1.11.0').min, MIN_PI);
 });
 
 test('capability-based compatibility accepts newer Pi 1.x after handshake and degrades only when interfaces are missing', () => {
-  assert.equal(resolveRuntimeCompatibility('1.11.0', { handshakeOk: true }).level, 'compatible');
+  assert.equal(resolveRuntimeCompatibility('1.12.0', { handshakeOk: true }).level, 'compatible');
   assert.equal(resolveRuntimeCompatibility('1.19.2', { handshakeOk: true }).ok, true);
-  assert.equal(resolveRuntimeCompatibility('1.11.0', { handshakeOk: false }).level, 'untested');
-  const degraded = resolveRuntimeCompatibility('1.11.0', { handshakeOk: true, missingCapabilities: ['get_state'] });
+  assert.equal(resolveRuntimeCompatibility('1.12.0', { handshakeOk: false }).level, 'untested');
+  const degraded = resolveRuntimeCompatibility('1.12.0', { handshakeOk: true, missingCapabilities: ['get_state'] });
   assert.equal(degraded.level, 'degraded');
   assert.match(degraded.message, /get_state/);
   assert.equal(resolveRuntimeCompatibility('2.0.0', { handshakeOk: true }).ok, false);

@@ -44,6 +44,7 @@ export function normalizeLanguage(raw) {
 export function tokenizeCode(code, language = '') {
   const source = String(code ?? '');
   if (!source) return [];
+  if (source.length > 30000) return [{ type: 'plain', value: source }];
   const lang = normalizeLanguage(language);
   const tokens = [];
   const useHashComment = HASH_COMMENT_LANGS.has(lang);

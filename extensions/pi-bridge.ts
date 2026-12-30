@@ -185,20 +185,25 @@ function latestAssistantUsage(branch: any[]): Usage | undefined {
 /** Reads `x-ratelimit-*` style headers into plan windows, if present. */
 function parsePlanLimits(headers: Record<string, string> | undefined): PlanLimit[] | undefined {
 	if (!headers) return undefined;
+	const lowered: Record<string, string> = {};
+	for (const [k, v] of Object.entries(headers)) {
+		lowered[k.toLowerCase()] = v;
+	}
 	const found: PlanLimit[] = [];
-	for (const [name, value] of Object.entries(headers)) {
-		const match = /^x-ratelimit-(?:limit|remaining)-(.+)$/i.exec(name);
+	for (const [name, value] of Object.entries(lowered)) {
+		const match = /^x-ratelimit-(?:limit|remaining)-(.+)$/.exec(name);
 		if (!match) continue;
 		const window = match[1];
-		const parts = /^(\d+)([mhd])$/i.exec(window);
+		const parts = /^(\d+)([mhd])$/.exec(window);
 		if (!parts) continue;
-		const unit = parts[2].toLowerCase();
+		const unit = parts[2];
 		const scale = unit === "h" ? 60 : unit === "d" ? 1440 : 1;
-		const limit = Number(headers[`x-ratelimit-limit-${window}`] ?? value);
-		const remaining = Number(headers[`x-ratelimit-remaining-${window}`]);
+		const limit = Number(lowered[`x-ratelimit-limit-${window}`] ?? value);
+		const remaining = Number(lowered[`x-ratelimit-remaining-${window}`]);
 		if (!Number.isFinite(limit) || !Number.isFinite(remaining) || limit <= 0) continue;
 		if (found.some((item) => item.windowMinutes === Number(parts[1]) * scale)) continue;
-		found.push({ windowMinutes: Number(parts[1]) * scale, usedPercent: Math.round(((limit - remaining) / limit) * 100) });
+		const usedPercent = Math.max(0, Math.min(100, Math.round(((limit - remaining) / limit) * 100)));
+		found.push({ windowMinutes: Number(parts[1]) * scale, usedPercent });
 	}
 	return found.length ? found : undefined;
 }

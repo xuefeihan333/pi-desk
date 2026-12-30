@@ -58,19 +58,26 @@ function tryRemoveGuard(guard, ownerFile, expectedToken = null) {
   try { rmdirSync(guard); return true; } catch (err) { return err.code === 'ENOENT'; }
 }
 
+const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+function sleepSync(ms) {
+  if (ms > 0) Atomics.wait(SLEEP_BUF, 0, 0, ms);
+}
+
 /**
- * Short-lived exclusive directory mutex with crash-safe dead-PID recovery.
+ * Short-lived exclusive directory mutex with crash-safe dead-PID recovery
+ * and brief backoff retries for transient cross-process lock contention.
  * Never deletes a guard solely because of age — only when its recorded owner
  * PID is confirmed dead. If owner metadata is missing/unreadable (crash window
  * between mkdir and owner write), fails with an actionable diagnostic message.
  */
-function guarded(path, run, { pid = process.pid, isAlive = pidAlive } = {}) {
+function guarded(path, run, { pid = process.pid, isAlive = pidAlive, retryDelaysMs = [20, 40, 50] } = {}) {
   const guard = `${path}.guard`;
   const ownerFile = join(guard, 'owner.json');
   const guardToken = randomUUID();
   let acquired = false;
+  const maxAttempts = retryDelaysMs.length + 1;
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
       mkdirSync(guard);
       acquired = true;
@@ -79,8 +86,12 @@ function guarded(path, run, { pid = process.pid, isAlive = pidAlive } = {}) {
       if (error.code !== 'EEXIST') throw error;
       const existingOwner = readGuardOwner(ownerFile);
       if (existingOwner && !isAlive(existingOwner.pid)) {
-        // Owner process is confirmed dead; safely clear stale guard and retry once.
+        // Owner process is confirmed dead; safely clear stale guard and retry immediately.
         tryRemoveGuard(guard, ownerFile, existingOwner.token);
+        continue;
+      }
+      if (attempt < retryDelaysMs.length) {
+        sleepSync(retryDelaysMs[attempt]);
         continue;
       }
       if (existingOwner) {

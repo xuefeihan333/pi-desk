@@ -171,6 +171,11 @@ function transformInlineText(node) {
       let url = match[3];
       let trailing = '';
       while (/[.,;:!?)]$/.test(url)) {
+        if (url.endsWith(')')) {
+          const opens = (url.match(/\(/g) || []).length;
+          const closes = (url.match(/\)/g) || []).length;
+          if (closes <= opens) break;
+        }
         trailing = url.slice(-1) + trailing;
         url = url.slice(0, -1);
       }

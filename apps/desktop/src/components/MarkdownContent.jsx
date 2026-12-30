@@ -79,8 +79,13 @@ const MARKDOWN_COMPONENTS = {
     return <pre>{children}</pre>;
   },
   a({ href, children, ...props }) {
+    const safeHref =
+      typeof href === 'string' && (/^(https?:|mailto:)/i.test(href.trim()) || href.trim().startsWith('#'))
+        ? href.trim()
+        : undefined;
+    if (!safeHref) return <span className="unsafe-link">{children}</span>;
     return (
-      <a href={href} target="_blank" rel="noreferrer" {...props}>
+      <a href={safeHref} target="_blank" rel="noopener noreferrer" {...props}>
         {children}
       </a>
     );
